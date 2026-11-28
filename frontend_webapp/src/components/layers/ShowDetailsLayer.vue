@@ -760,11 +760,23 @@ const openRatingsDetails = (ratingType) => {
 .show-details-hero {
     /* The shared hero zoom animation makes the poster visibly shrink after mount. */
     animation: none;
+    /* Keep the poster in the normal content flow instead of centering it in a
+       viewport-sized hero while the show details are loading. */
+    height: auto;
+    min-height: 0;
+    padding: clamp(64px, 8vh, 100px) 20px 32px;
+    align-items: flex-start;
     /* Keep async detail content from shrinking the hero and moving its poster. */
     flex-shrink: 0;
-    /* Keep the poster fade at the top, but do not fade controls placed below it. */
-    mask-image: linear-gradient(to bottom, transparent, black 15%, black 100%);
-    -webkit-mask-image: linear-gradient(to bottom, transparent, black 15%, black 100%);
+    /* Do not apply the shared hero mask to the poster or its top edge. */
+    mask-image: none;
+    -webkit-mask-image: none;
+}
+
+.show-details-hero + .show-info {
+    /* The global detail layout overlaps info with its tall hero; this hero now
+       ends at the poster slot, so keep the title below the poster. */
+    margin-top: 16px;
 }
 
 .show-hero-controls {
