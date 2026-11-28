@@ -768,20 +768,21 @@ const openRatingsDetails = (ratingType) => {
 .show-hero-controls {
     position: relative;
     z-index: 3;
-    width: min(calc(100vw - 80px), max(280px, 36vh));
-    max-width: 100%;
-    aspect-ratio: 2 / 3;
+    /* Reserve the poster's full rectangle before any image has loaded. */
+    width: min(70vw, 36vh, 300px);
+    height: min(105vw, 54vh, 450px);
+    box-sizing: border-box;
     flex: 0 0 auto;
     display: flex;
     align-items: flex-end;
 }
 
 .show-poster-frame-inner {
-    position: absolute;
-    inset: 0;
+    position: relative;
     width: 100%;
     height: 100%;
     min-width: 0;
+    flex: 0 0 auto;
 }
 
 .show-poster-frame-inner > .hero-poster {
