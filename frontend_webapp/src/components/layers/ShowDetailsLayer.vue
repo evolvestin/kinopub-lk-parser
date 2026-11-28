@@ -760,6 +760,8 @@ const openRatingsDetails = (ratingType) => {
 .show-details-hero {
     /* The shared hero zoom animation makes the poster visibly shrink after mount. */
     animation: none;
+    /* Keep async detail content from shrinking the hero and moving its poster. */
+    flex-shrink: 0;
     /* Keep the poster fade at the top, but do not fade controls placed below it. */
     mask-image: linear-gradient(to bottom, transparent, black 15%, black 100%);
     -webkit-mask-image: linear-gradient(to bottom, transparent, black 15%, black 100%);
