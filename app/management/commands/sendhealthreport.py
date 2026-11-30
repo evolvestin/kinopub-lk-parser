@@ -3,6 +3,7 @@ import logging
 import re
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import requests
@@ -328,7 +329,6 @@ class Command(LoggableBaseCommand):
         service_checks = {}
 
         def _probe_http_service(name, url, expect_bot_api=False):
-            nonlocal is_critical
             started_at = time.monotonic()
             checked_at = timezone.now().isoformat()
             try:
@@ -337,108 +337,118 @@ class Command(LoggableBaseCommand):
                 if expect_bot_api and response.json().get('ok') is not True:
                     raise RuntimeError('Bot API returned ok=false')
                 elapsed_ms = round((time.monotonic() - started_at) * 1000)
-                service_checks[name] = {
-                    'status': 'ok',
-                    'checked_at': checked_at,
-                    'response_ms': elapsed_ms,
-                }
-                components_lines.append(
-                    f'✅ {html_secure(name)}: <b>OK</b> ({elapsed_ms} ms)'
+                return (
+                    name,
+                    {'status': 'ok', 'checked_at': checked_at, 'response_ms': elapsed_ms},
+                    f'✅ {html_secure(name)}: <b>OK</b> ({elapsed_ms} ms)',
+                    False,
                 )
             except Exception as e:
-                is_critical = True
-                service_checks[name] = {
-                    'status': 'error',
-                    'checked_at': checked_at,
-                    'error': str(e)[:120],
-                }
-                components_lines.append(
-                    f'❌ {html_secure(name)}: <b>Unavailable</b> ({html_secure(str(e)[:30])})'
+                return (
+                    name,
+                    {'status': 'error', 'checked_at': checked_at, 'error': str(e)[:120]},
+                    f'❌ {html_secure(name)}: <b>Unavailable</b> '
+                    f'({html_secure(str(e)[:30])})',
+                    True,
                 )
 
-        _probe_http_service('WebApp/backend', 'http://web:8000/webapp/')
-        _probe_http_service('ASGI', 'http://asgi:8001/')
-        _probe_http_service(
-            'Telegram bot + Telegram API',
-            f'http://{settings.BOT_API_HOST}:{settings.BOT_API_PORT}/api/get_me',
-            expect_bot_api=True,
-        )
-
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    'SELECT pg_size_pretty(pg_database_size(current_database())), '
-                    '(SELECT count(*) FROM pg_stat_activity);'
+        def _probe_database_service():
+            checked_at = timezone.now().isoformat()
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        'SELECT pg_size_pretty(pg_database_size(current_database())), '
+                        '(SELECT count(*) FROM pg_stat_activity);'
+                    )
+                    db_size, conn_count = cursor.fetchone()
+                return (
+                    'database',
+                    {'status': 'ok', 'checked_at': checked_at, 'connections': conn_count},
+                    f'✅ Database: <b>OK</b> ({html_secure(db_size)}, {conn_count} conn)',
+                    False,
                 )
-                db_size, conn_count = cursor.fetchone()
-            service_checks['database'] = {
-                'status': 'ok',
-                'checked_at': timezone.now().isoformat(),
-                'connections': conn_count,
-            }
-            components_lines.append(
-                f'✅ Database: <b>OK</b> ({html_secure(db_size)}, {conn_count} conn)'
-            )
-        except Exception as e:
-            is_critical = True
-            service_checks['database'] = {
-                'status': 'error',
-                'checked_at': timezone.now().isoformat(),
-                'error': str(e)[:120],
-            }
-            components_lines.append(f'❌ Database: <b>Error</b> ({html_secure(str(e)[:30])})')
+            except Exception as e:
+                return (
+                    'database',
+                    {'status': 'error', 'checked_at': checked_at, 'error': str(e)[:120]},
+                    f'❌ Database: <b>Error</b> ({html_secure(str(e)[:30])})',
+                    True,
+                )
 
-        try:
-            r = Redis.from_url(settings.CELERY_BROKER_URL, socket_timeout=3)
-            q_det = r.scard(RedisQueue.UPDATE_DETAILS)
-            q_dur = r.scard(RedisQueue.UPDATE_DURATIONS)
-            q_def = r.llen('celery')
-            service_checks['redis'] = {
-                'status': 'ok',
-                'checked_at': timezone.now().isoformat(),
-                'queues': {
-                    'update_details': q_det,
-                    'update_durations': q_dur,
-                    'celery': q_def,
-                },
-            }
-            components_lines.append(f'✅ Redis/Queue: <b>OK</b> (Q: {q_det}/{q_dur}/{q_def})')
-        except Exception as e:
-            is_critical = True
-            service_checks['redis'] = {
-                'status': 'error',
-                'checked_at': timezone.now().isoformat(),
-                'error': str(e)[:120],
-            }
-            components_lines.append(f'❌ Redis/Queue: <b>Error</b> ({html_secure(str(e)[:30])})')
+        def _probe_redis_service():
+            checked_at = timezone.now().isoformat()
+            try:
+                redis_client = Redis.from_url(settings.CELERY_BROKER_URL, socket_timeout=3)
+                q_det = redis_client.scard(RedisQueue.UPDATE_DETAILS)
+                q_dur = redis_client.scard(RedisQueue.UPDATE_DURATIONS)
+                q_def = redis_client.llen('celery')
+                return (
+                    'redis',
+                    {
+                        'status': 'ok',
+                        'checked_at': checked_at,
+                        'queues': {
+                            'update_details': q_det,
+                            'update_durations': q_dur,
+                            'celery': q_def,
+                        },
+                    },
+                    f'✅ Redis/Queue: <b>OK</b> (Q: {q_det}/{q_dur}/{q_def})',
+                    False,
+                )
+            except Exception as e:
+                return (
+                    'redis',
+                    {'status': 'error', 'checked_at': checked_at, 'error': str(e)[:120]},
+                    f'❌ Redis/Queue: <b>Error</b> ({html_secure(str(e)[:30])})',
+                    True,
+                )
 
-        try:
-            inspect_timeout = 0.5 if mode == 'fast' else 5
-            inspect = celery_app.control.inspect(timeout=inspect_timeout)
-            ping = inspect.ping()
-            worker_count = len(ping) if ping else 0
-            if worker_count > 0:
-                service_checks['celery_workers'] = {
-                    'status': 'ok',
-                    'checked_at': timezone.now().isoformat(),
-                    'workers': sorted(ping),
-                }
-                components_lines.append(f'✅ Celery: <b>OK</b> ({worker_count} active)')
-            else:
-                is_critical = True
-                service_checks['celery_workers'] = {
-                    'status': 'error',
-                    'checked_at': timezone.now().isoformat(),
-                    'workers': [],
-                }
-                components_lines.append('❌ Celery: <b>No workers</b>')
-        except Exception:
-            is_critical = True
-            service_checks['celery_workers'] = {
-                'status': 'error',
-                'checked_at': timezone.now().isoformat(),
-            }
-            components_lines.append('❌ Celery: <b>Inaccessible</b>')
+        def _probe_celery_service():
+            checked_at = timezone.now().isoformat()
+            try:
+                inspect_timeout = 0.3 if mode == 'fast' else 5
+                ping = celery_app.control.inspect(timeout=inspect_timeout).ping()
+                worker_count = len(ping) if ping else 0
+                if worker_count:
+                    return (
+                        'celery_workers',
+                        {'status': 'ok', 'checked_at': checked_at, 'workers': sorted(ping)},
+                        f'✅ Celery: <b>OK</b> ({worker_count} active)',
+                        False,
+                    )
+                return (
+                    'celery_workers',
+                    {'status': 'error', 'checked_at': checked_at, 'workers': []},
+                    '❌ Celery: <b>No workers</b>',
+                    True,
+                )
+            except Exception:
+                return (
+                    'celery_workers',
+                    {'status': 'error', 'checked_at': checked_at},
+                    '❌ Celery: <b>Inaccessible</b>',
+                    True,
+                )
+
+        service_probe_functions = [
+            lambda: _probe_http_service('WebApp/backend', 'http://web:8000/webapp/'),
+            lambda: _probe_http_service('ASGI', 'http://asgi:8001/'),
+            lambda: _probe_http_service(
+                'Telegram bot + Telegram API',
+                f'http://{settings.BOT_API_HOST}:{settings.BOT_API_PORT}/api/get_me',
+                expect_bot_api=True,
+            ),
+            _probe_database_service,
+            _probe_redis_service,
+            _probe_celery_service,
+        ]
+        with ThreadPoolExecutor(max_workers=len(service_probe_functions)) as executor:
+            service_probe_results = list(executor.map(lambda fn: fn(), service_probe_functions))
+        for name, result, component_line, critical in service_probe_results:
+            service_checks[name] = result
+            components_lines.append(component_line)
+            is_critical = is_critical or critical
 
         beat_schedule_file = settings.HEARTBEAT_DIR / 'celerybeat-schedule'
         try:
