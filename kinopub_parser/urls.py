@@ -5,6 +5,7 @@ from django.views.generic.base import RedirectView
 
 from app import views
 from app import public_site
+from app.health_api import public_fast_health
 from app.admin_site import admin_site
 from app.views import vite_proxy_view
 
@@ -34,6 +35,7 @@ urlpatterns = proxy_patterns + [
     path('api/internal/articles/assets/<slug:slug>/', public_site.article_asset_api),
     re_path(r'^articles/assets/(?P<slug>[a-z0-9-]+)/(?P<filename>[a-f0-9-]+\.(?:png|jpg|webp))$', public_site.article_asset),
     path('api/public/visit/', public_site.visit_event),
+    path('health/', public_fast_health, name='public_fast_health'),
     path('metrics/', views.metrics, name='metrics'),
     path('admin/', admin_site.urls),
     path(
