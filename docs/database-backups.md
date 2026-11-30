@@ -35,6 +35,19 @@ storage/network speed.
 ## Measurement status
 
 The new code logs dump and upload elapsed times separately. The schedule,
-configured 8 MiB/s cap, `nice`/`ionice` command, and healthy
-Celery/Beat services have been verified in production. Add the first successful
-post-change timing here after a scheduled or explicitly requested backup run.
+configured 8 MiB/s cap, `nice`/`ionice` command, and healthy Celery/Beat
+services have been verified in production.
+
+On 2026-11-30, one explicitly requested production backup completed
+successfully. The dump phase took **791.5 seconds**, the Telegram upload took
+**73.1 seconds**, and the full command took **907.42 seconds** (15 minutes 7
+seconds). This is the first measurement with the throttled dump path.
+
+Sampled container resource readings during the run varied. PostgreSQL showed
+0–85% CPU and 359–394 MiB RAM; the Celery container showed 56–169% CPU and
+396–425 MiB RAM; Telegram Bot API showed 1% CPU and 12 MiB RAM. These are
+occasional Docker stats snapshots, not time-weighted averages or isolated
+measurements of the backup process. The worker container also runs normal
+Celery work. The measurements support the intended tradeoff: the backup takes
+longer while keeping memory use modest, and `nice`/`ionice` lowers its
+scheduling priority when other work competes for CPU and storage.
