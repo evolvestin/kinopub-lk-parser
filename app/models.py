@@ -176,6 +176,11 @@ class Person(BaseModel):
         verbose_name_plural = 'Persons'
         indexes = [
             models.Index(
+                fields=['id'],
+                name='idx_person_root_id',
+                condition=Q(master_person__isnull=True),
+            ),
+            models.Index(
                 fields=['tmdb_photo_url', 'id'],
                 name='idx_person_tmdb_dupe_source_v2',
                 condition=Q(master_person__isnull=True)
@@ -577,6 +582,7 @@ class Show(BaseModel):
             models.Index(
                 fields=['type', 'id'],
                 name='idx_show_imdb_missing_avail',
+                include=['status', 'year'],
                 condition=Q(imdb_url__isnull=False)
                 & ~Q(imdb_url='')
                 & Q(imdb_rating__isnull=True)
@@ -907,6 +913,13 @@ class ExternalRating(BaseModel):
     await_rating = models.FloatField(null=True, blank=True)
 
     class Meta:
+        indexes = [
+            models.Index(
+                fields=['show'],
+                name='idx_ext_rating_kp',
+                condition=Q(kp__isnull=False),
+            ),
+        ]
         verbose_name = 'External Rating'
         verbose_name_plural = 'External Ratings'
 

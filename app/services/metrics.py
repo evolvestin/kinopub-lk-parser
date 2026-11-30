@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from app.models import (
     Country,
+    ExternalRating,
     Genre,
     LogEntry,
     Person,
@@ -320,11 +321,16 @@ def get_has_rating_list(show_type: str, source: str):
 
 
 def calculate_missing_kp_metric():
+    has_kp_rating = ExternalRating.objects.filter(
+        show_id=OuterRef('pk'),
+        kp__isnull=False,
+    )
     qs = Show.objects.filter(
         kinopoisk_url__isnull=False,
-        ext_rating__kp__isnull=True,
         kinopoisk_rating_available=True,
-    ).exclude(kinopoisk_url='').exclude(kinopoisk_url__endswith='/film/0')
+    ).exclude(kinopoisk_url='').exclude(kinopoisk_url__endswith='/film/0').filter(
+        ~Exists(has_kp_rating)
+    )
     stats = qs.values('type').annotate(total=Count('id')).order_by('-total')
     return _aggregate_by_display_type(stats)
 
@@ -825,8 +831,10 @@ def get_tmdb_missing_plot_list(show_type: str):
 
 
 def calculate_no_genres_metric():
+    show_genre = Show.genres.through.objects.filter(show_id=OuterRef('pk'))
     stats = (
-        Show.objects.filter(kinopub_id__isnull=False, genres__isnull=True)
+        Show.objects.filter(kinopub_id__isnull=False)
+        .filter(~Exists(show_genre))
         .values('type')
         .annotate(total=Count('id'))
         .order_by('-total')
@@ -863,8 +871,10 @@ def get_tmdb_no_genres_list(show_type: str):
 
 
 def calculate_no_countries_metric():
+    show_country = Show.countries.through.objects.filter(show_id=OuterRef('pk'))
     stats = (
-        Show.objects.filter(kinopub_id__isnull=False, countries__isnull=True)
+        Show.objects.filter(kinopub_id__isnull=False)
+        .filter(~Exists(show_country))
         .values('type')
         .annotate(total=Count('id'))
         .order_by('-total')
@@ -1979,8 +1989,10 @@ def get_unmapped_genres_list():
 
 
 def calculate_missing_durations_metric():
+    show_duration = ShowDuration.objects.filter(show_id=OuterRef('pk'))
     stats = (
-        Show.objects.filter(kinopub_id__isnull=False, showduration__isnull=True)
+        Show.objects.filter(kinopub_id__isnull=False)
+        .filter(~Exists(show_duration))
         .values('type')
         .annotate(total=Count('id'))
         .order_by('-total')
