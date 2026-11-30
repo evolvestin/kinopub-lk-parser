@@ -246,10 +246,13 @@ export const useUIStore = defineStore('ui', () => {
 
   function openModal(key, context = null) {
     const currentQuery = { ...stableRouteQuery.value }
+    const previousModal = currentQuery.modal
+    if (previousModal && previousModal !== key) window.__webappAnalytics?.trackUi(`modal:${previousModal}`, false)
     Object.keys(currentQuery).forEach(k => {
       if (k.startsWith('modal_')) delete currentQuery[k]
     })
     currentQuery.modal = key
+    window.__webappAnalytics?.trackUi(`modal:${key}`, true)
     if (context) {
       Object.keys(context).forEach(ck => {
         if (context[ck] !== null && context[ck] !== undefined) {
@@ -270,6 +273,7 @@ export const useUIStore = defineStore('ui', () => {
   function closeModal(key) {
     const currentQuery = { ...stableRouteQuery.value }
     if (currentQuery.modal === key) {
+      window.__webappAnalytics?.trackUi(`modal:${key}`, false)
       delete currentQuery.modal
       Object.keys(currentQuery).forEach(k => {
         if (k.startsWith('modal_')) delete currentQuery[k]

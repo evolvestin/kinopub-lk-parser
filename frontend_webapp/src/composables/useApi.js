@@ -36,9 +36,11 @@ export function useApi() {
 
     logger.info(`API Request initiated: ${method} ${endpoint}`)
 
+    let response = null
     try {
-      const response = await fetch(`/api/webapp/${endpoint}`, options)
+      response = await fetch(`/api/webapp/${endpoint}`, options)
       const duration = (performance.now() - startTime).toFixed(1)
+      window.__webappAnalytics?.trackApi(method, endpoint, Number(duration), response.status, response.ok)
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}))
@@ -51,6 +53,7 @@ export function useApi() {
       return await response.json()
     } catch (e) {
       const duration = (performance.now() - startTime).toFixed(1)
+      window.__webappAnalytics?.trackApi(method, endpoint, Number(duration), response?.status || 0, false)
       logger.error(`API Request encountered exception: ${method} ${endpoint} - Exception: ${e.message} (took ${duration}ms)`)
       throw e
     }

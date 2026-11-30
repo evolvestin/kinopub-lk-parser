@@ -19,6 +19,7 @@ from app.models import (
     Show,
     ShowDuration,
     TelegramLog,
+    WebAppAnalyticsEvent,
     ViewHistory,
 )
 from app.services.metrics import (
@@ -239,7 +240,13 @@ class Command(LoggableBaseCommand):
         _check_delay(
             _get_latest_dt(TelegramLog.objects.all(), 'created_at'),
             24,
-            'Активность Telegram',
+            'Активность Telegram-бота',
+            False,
+        )
+        _check_delay(
+            _get_latest_dt(WebAppAnalyticsEvent.objects.all(), 'created_at'),
+            24,
+            'Активность WebApp',
             False,
         )
 

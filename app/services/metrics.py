@@ -36,6 +36,7 @@ from app.models import (
     ShowDuration,
     SiteMetric,
     TelegramLog,
+    WebAppAnalyticsEvent,
     ViewHistory,
     ViewUser,
 )
@@ -488,6 +489,11 @@ def calculate_system_status_snapshot() -> dict:
             ),
             'tg': _format_snapshot_datetime(
                 TelegramLog.objects.order_by('-created_at')
+                .values_list('created_at', flat=True)
+                .first()
+            ),
+            'webapp': _format_snapshot_datetime(
+                WebAppAnalyticsEvent.objects.order_by('-created_at')
                 .values_list('created_at', flat=True)
                 .first()
             ),

@@ -891,6 +891,29 @@ class TelegramLog(BaseModel):
         return f'[{direction}] {chat_id}:{msg_id}'
 
 
+class WebAppAnalyticsEvent(models.Model):
+    """A privacy-conscious event emitted by the Telegram WebApp client."""
+
+    user = models.ForeignKey(
+        'app.ViewUser', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='webapp_analytics_events',
+    )
+    session_id = models.UUIDField()
+    event_type = models.CharField(max_length=32)
+    route = models.CharField(max_length=255, blank=True, default='')
+    target = models.CharField(max_length=100, blank=True, default='')
+    duration_ms = models.PositiveIntegerField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['user', '-created_at'], name='wa_event_user_created_idx'),
+            models.Index(fields=['session_id', '-created_at'], name='wa_event_sess_created_idx'),
+        ]
+        ordering = ['-created_at']
+
+
 class SharedStat(BaseModel):
     id = models.CharField(max_length=50, primary_key=True, default=uuid.uuid4)
     data = models.JSONField()

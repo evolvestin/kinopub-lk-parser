@@ -62,6 +62,7 @@ urlpatterns = proxy_patterns + [
     # WebApp Endpoints
     path('webapp/', views.webapp_index, name='webapp_index'),
     path('api/webapp/theme/', views.webapp_save_theme, name='webapp_save_theme'),
+    path('api/webapp/analytics/', views.webapp_analytics, name='webapp_analytics'),
     path(
         'webapp-preview-app/<int:telegram_id>/',
         views.webapp_preview_app,

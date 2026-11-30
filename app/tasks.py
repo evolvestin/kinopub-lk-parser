@@ -34,6 +34,7 @@ from app.models import (
     SiteMetric,
     TaskRun,
     ViewUser,
+    WebAppAnalyticsEvent,
     UserStatsAggregate,
 )
 from app.services.error_aggregator import ErrorAggregator
@@ -376,6 +377,9 @@ def cleanup_old_data_task():
     cutoff_codes = now - timedelta(days=90)
     deleted_codes, _ = Code.objects.filter(received_at__lt=cutoff_codes).delete()
 
+    # WebApp navigation and interaction telemetry is retained for 90 days.
+    deleted_webapp_events, _ = WebAppAnalyticsEvent.objects.filter(created_at__lt=cutoff_codes).delete()
+
     # 3. Очистка метрик
     cutoff_metrics = now - timedelta(days=7)
     deleted_metrics, _ = (
@@ -396,9 +400,10 @@ def cleanup_old_data_task():
         logging.error(f'Failed to cleanup heartbeat files: {e}')
 
     logging.info(
-        'Cleanup completed. Deleted metrics: %d, old codes: %d, hb files: %d',
+        'Cleanup completed. Deleted metrics: %d, old codes: %d, WebApp events: %d, hb files: %d',
         deleted_metrics,
         deleted_codes,
+        deleted_webapp_events,
         deleted_hb_files,
     )
 

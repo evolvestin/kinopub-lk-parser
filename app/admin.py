@@ -56,6 +56,7 @@ from app.models import (
     UserRating,
     ViewHistory,
     ViewUser,
+    WebAppAnalyticsEvent,
     ViewUserGroup,
     WishlistFolder,
     WishlistItem,
@@ -2381,6 +2382,23 @@ class TelegramLogAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return True
+
+
+@admin.register(WebAppAnalyticsEvent, site=admin_site)
+class WebAppAnalyticsEventAdmin(admin.ModelAdmin):
+    list_display = ('created_at', 'user', 'event_type', 'route', 'target', 'duration_ms', 'session_id')
+    list_filter = ('event_type', 'created_at')
+    search_fields = ('route', 'target', 'session_id', 'user__telegram_id', 'user__username')
+    readonly_fields = tuple(field.name for field in WebAppAnalyticsEvent._meta.fields)
+    list_select_related = ('user',)
+    date_hierarchy = 'created_at'
+    list_per_page = 100
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(SharedStat, site=admin_site)

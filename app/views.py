@@ -45,6 +45,7 @@ from app.models import (
     ShowCrew,
     ShowDuration,
     TelegramLog,
+    WebAppAnalyticsEvent,
     UserRating,
     ViewHistory,
     ViewUser,
@@ -1341,6 +1342,65 @@ def get_webapp_user(request) -> ViewUser | None:
         return mock_user
 
     return None
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def webapp_analytics(request):
+    """Persist bounded WebApp telemetry without recording user-entered text."""
+    if len(request.body) > 65536:
+        return JsonResponse({'error': 'Analytics batch too large'}, status=413)
+    try:
+        payload = json.loads(request.body)
+        session_id = uuid.UUID(str(payload.get('session_id', '')))
+        events = payload.get('events')
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return JsonResponse({'error': 'Invalid analytics payload'}, status=400)
+    if not isinstance(events, list) or not 1 <= len(events) <= 50:
+        return JsonResponse({'error': 'Invalid event batch'}, status=400)
+
+    user = get_webapp_user(request)
+    if user is None:
+        return JsonResponse({'error': 'Valid WebApp identity required'}, status=401)
+    allowed_types = {'app_open', 'screen_view', 'click', 'api_request', 'ui_open', 'ui_close', 'session_end'}
+    allowed_metadata = {'duration_ms', 'method', 'status', 'ok', 'endpoint'}
+    rows = []
+    for event in events:
+        if not isinstance(event, dict) or event.get('type') not in allowed_types:
+            continue
+        metadata = event.get('metadata')
+        if not isinstance(metadata, dict):
+            metadata = {}
+        metadata = {key: value for key, value in metadata.items() if key in allowed_metadata}
+        for key, value in list(metadata.items()):
+            if key == 'endpoint':
+                metadata[key] = str(value)[:160]
+            elif key == 'method':
+                metadata[key] = str(value)[:8]
+            elif key in {'duration_ms', 'status'}:
+                try:
+                    metadata[key] = max(0, min(int(value), 600000))
+                except (TypeError, ValueError):
+                    metadata.pop(key)
+            elif key == 'ok':
+                metadata[key] = bool(value)
+        try:
+            duration_ms = event.get('duration_ms')
+            duration_ms = None if duration_ms is None else max(0, min(int(duration_ms), 600000))
+        except (TypeError, ValueError):
+            duration_ms = None
+        rows.append(WebAppAnalyticsEvent(
+            user=user,
+            session_id=session_id,
+            event_type=event['type'],
+            route=str(event.get('route', ''))[:255],
+            target=str(event.get('target', ''))[:100],
+            duration_ms=duration_ms,
+            metadata=metadata,
+        ))
+    if rows:
+        WebAppAnalyticsEvent.objects.bulk_create(rows)
+    return JsonResponse({'stored': len(rows)})
 
 
 @csrf_exempt

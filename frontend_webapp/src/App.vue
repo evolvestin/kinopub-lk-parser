@@ -7,6 +7,7 @@ import { useWishlistStore } from './stores/wishlistStore'
 import { useTelegram } from './composables/useTelegram'
 import { useApi } from './composables/useApi'
 import { logger } from './utils/logger'
+import { startWebAppAnalytics } from './utils/webappAnalytics'
 import BottomNav from './components/layout/BottomNav.vue'
 import Loader from './components/layout/Loader.vue'
 import Toast from './components/layout/Toast.vue'
@@ -50,6 +51,7 @@ const wishlistStore = useWishlistStore()
 const { tg, initData, showConfirm } = useTelegram()
 const { post } = useApi()
 let themeSync = Promise.resolve()
+let stopWebAppAnalytics = () => {}
 const router = useRouter()
 
 const bannerRef = ref(null)
@@ -142,6 +144,7 @@ onMounted(async () => {
   }
 
   await router.isReady()
+  stopWebAppAnalytics = startWebAppAnalytics(router, initData)
   uiStore.syncActiveView()
 
   let startParam = tg?.initDataUnsafe?.start_param || ''
@@ -258,6 +261,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  stopWebAppAnalytics()
   document.documentElement.classList.remove('is-webapp')
   document.body.classList.remove('is-webapp')
   if (bannerObserver) {

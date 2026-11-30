@@ -326,7 +326,8 @@ const systemStats = computed(() => [
   { label: 'Рейтинги IMDb', val: ctx.last_actions?.ratings_imdb || '—', icon: 'star', bg: 'rgba(163, 113, 247, 0.15)', color: '#a371f7' },
   { label: 'Хронометраж', val: ctx.last_actions?.durations || '—', icon: 'time', bg: 'rgba(163, 113, 247, 0.15)', color: '#a371f7' },
   { label: 'Фото персон', val: ctx.last_actions?.photos || '—', icon: 'user', bg: 'rgba(231, 76, 60, 0.15)', color: '#e74c3c' },
-  { label: 'Активность Telegram', val: ctx.last_actions?.tg || '—', icon: 'check', bg: 'rgba(46, 204, 113, 0.15)', color: '#2ecc71' },
+  { label: 'Активность Telegram-бота', val: ctx.last_actions?.tg || '—', icon: 'check', bg: 'rgba(46, 204, 113, 0.15)', color: '#2ecc71' },
+  { label: 'Активность WebApp', val: ctx.last_actions?.webapp || '—', icon: 'phone', bg: 'rgba(56, 139, 253, 0.15)', color: '#388bfd' },
   { label: 'Пользователи бота', val: `${ctx.bot_users_active || 0} / ${ctx.bot_users_total || 0}`, icon: 'users', bg: 'rgba(96, 165, 250, 0.15)', color: '#60a5fa' },
   { label: 'Ошибки (24ч)', val: ctx.errors_24h_count || 0, icon: 'ghost', bg: 'rgba(96, 165, 250, 0.15)', color: '#60a5fa' }
 ])
