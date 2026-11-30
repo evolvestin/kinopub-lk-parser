@@ -40,6 +40,7 @@ from app.services.health_metric_fast import (
     FastHealthMetricsUnavailable,
     prepare_fast_health_metrics,
 )
+from app.services.compose_health import get_compose_service_health
 from kinopub_parser import celery_app
 from shared.constants import RedisQueue
 from shared.html_helper import html_secure
@@ -156,6 +157,7 @@ class Command(LoggableBaseCommand):
         metrics_lines = []
         fast_metric_values = {}
         fast_metric_errors = []
+        last_actions = {}
 
         def _get_latest_dt(qs, field):
             try:
@@ -171,6 +173,7 @@ class Command(LoggableBaseCommand):
         def _check_delay(dt, limit_hours, label, critical=True):
             nonlocal is_critical, has_warnings
             safe_label = html_secure(label)
+            last_actions[label] = dt.isoformat() if dt else None
             if not dt:
                 if critical:
                     is_critical = True
@@ -200,8 +203,12 @@ class Command(LoggableBaseCommand):
                 .order_by('-created_at')
                 .first()
             )
+            last_actions['Завершение парсера'] = (
+                parser_log.created_at.isoformat() if parser_log else None
+            )
             _check_delay(parser_log.created_at if parser_log else None, 10, 'Запуск парсера')
         except Exception as e:
+            last_actions['Завершение парсера'] = None
             metrics_lines.append(f'⚠️ Ошибка получения логов парсера: {html_secure(e)}')
 
         _check_delay(_get_latest_dt(Show.objects.all(), 'created_at'), 168, 'Новые релизы')
@@ -312,6 +319,74 @@ class Command(LoggableBaseCommand):
                     )
 
         components_lines = ['\n<b>Статусы:</b>']
+        service_checks = {}
+
+        def _probe_http_service(name, url, expect_bot_api=False):
+            nonlocal is_critical
+            started_at = time.monotonic()
+            checked_at = timezone.now().isoformat()
+            try:
+                response = requests.get(url, timeout=5)
+                response.raise_for_status()
+                if expect_bot_api and response.json().get('ok') is not True:
+                    raise RuntimeError('Bot API returned ok=false')
+                elapsed_ms = round((time.monotonic() - started_at) * 1000)
+                service_checks[name] = {
+                    'status': 'ok',
+                    'checked_at': checked_at,
+                    'response_ms': elapsed_ms,
+                }
+                components_lines.append(
+                    f'✅ {html_secure(name)}: <b>OK</b> ({elapsed_ms} ms)'
+                )
+            except Exception as e:
+                is_critical = True
+                service_checks[name] = {
+                    'status': 'error',
+                    'checked_at': checked_at,
+                    'error': str(e)[:120],
+                }
+                components_lines.append(
+                    f'❌ {html_secure(name)}: <b>Unavailable</b> ({html_secure(str(e)[:30])})'
+                )
+
+        _probe_http_service('WebApp/backend', 'http://web:8000/webapp/')
+        _probe_http_service('ASGI', 'http://asgi:8001/')
+        _probe_http_service(
+            'Telegram bot + Telegram API',
+            f'http://{settings.BOT_API_HOST}:{settings.BOT_API_PORT}/api/get_me',
+            expect_bot_api=True,
+        )
+
+        try:
+            compose_services = get_compose_service_health()
+            service_checks['compose'] = compose_services
+            for service, check in compose_services.items():
+                state = check['status']
+                if state in ('missing', 'unavailable', 'unhealthy'):
+                    is_critical = True
+                    components_lines.append(
+                        f'❌ Container {html_secure(service)}: '
+                        f'<b>{html_secure(state)}</b>'
+                    )
+                elif state == 'starting':
+                    has_warnings = True
+                    components_lines.append(
+                        f'⚠️ Container {html_secure(service)}: <b>starting</b>'
+                    )
+                else:
+                    healthcheck = check.get('healthcheck', 'unknown')
+                    last_check = check.get('last_healthcheck_at')
+                    components_lines.append(
+                        f'✅ Container {html_secure(service)}: <b>{html_secure(healthcheck)}</b>'
+                        + (f' (check {html_secure(last_check)})' if last_check else '')
+                    )
+        except Exception as e:
+            is_critical = True
+            service_checks['compose'] = {'status': 'error', 'error': str(e)[:120]}
+            components_lines.append(
+                f'❌ Compose services: <b>Unavailable</b> ({html_secure(str(e)[:30])})'
+            )
 
         try:
             with connection.cursor() as cursor:
@@ -409,9 +484,17 @@ class Command(LoggableBaseCommand):
             from django.db.models import Avg, Count, Sum
             visits = PublicVisit.objects.filter(started_at__gte=now - timedelta(days=1)).aggregate(sessions=Count('id'), pageviews=Sum('pageviews'), duration=Avg('active_seconds'))
             report_parts.append(f'🌐 Сайт за 24 ч: <b>{visits["sessions"]}</b> сессий, <b>{visits["pageviews"] or 0}</b> просмотров, среднее активное время <b>{round(visits["duration"] or 0)} сек.</b>')
+            last_actions['Последнее посещение сайта'] = _get_latest_dt(
+                PublicVisit.objects.all(), 'started_at'
+            )
+            if last_actions['Последнее посещение сайта']:
+                last_actions['Последнее посещение сайта'] = last_actions[
+                    'Последнее посещение сайта'
+                ].isoformat()
         except Exception:
             logger.exception('Could not collect public site visits')
             report_parts.append('⚠️ Посещаемость сайта: недоступна')
+            last_actions['Последнее посещение сайта'] = None
         report_parts.extend(components_lines)
         message_text = '\n'.join(report_parts)
 
@@ -426,6 +509,8 @@ class Command(LoggableBaseCommand):
                         'duration_seconds': round(time.monotonic() - command_started, 3),
                         'metrics': fast_metric_values,
                         'metric_errors': fast_metric_errors,
+                        'service_checks': service_checks,
+                        'last_actions': last_actions,
                         'components': components_lines[1:],
                     },
                     ensure_ascii=False,

@@ -25,6 +25,11 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     networks:
       - kinopub-net
 
@@ -195,6 +200,12 @@ services:
     depends_on:
       app-init:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /data/heartbeat_email-listener && find /data -maxdepth 1 -name 'heartbeat_email-listener' -mmin -3 -print -quit | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     networks:
       - kinopub-net
   
@@ -208,6 +219,12 @@ services:
     depends_on:
       web:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; response = urllib.request.urlopen('http://127.0.0.1:8081/api/get_me', timeout=5); assert json.load(response).get('ok') is True"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     volumes:
       - ./shared:/app/shared
       - ./telegram_bot:/app
