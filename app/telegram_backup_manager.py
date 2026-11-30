@@ -33,7 +33,8 @@ from .telegram_backup import (
 
 
 def _pg_dump_command(database_name):
-    command = ['pg_dump', '--format=custom', '--file=-', database_name]
+    # Without --file, pg_dump writes the archive to stdout for throttling.
+    command = ['pg_dump', '--format=custom', database_name]
     ionice = shutil.which('ionice')
     nice = shutil.which('nice')
     if ionice:
