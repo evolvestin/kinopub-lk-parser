@@ -79,7 +79,11 @@ def _response(report, *, stale=False):
             },
         }
     )
-    response = JsonResponse(payload)
+    response = JsonResponse(
+        payload,
+        json_dumps_params={'ensure_ascii': False},
+        content_type='application/json; charset=utf-8',
+    )
     response['Cache-Control'] = 'no-store'
     response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     return response
