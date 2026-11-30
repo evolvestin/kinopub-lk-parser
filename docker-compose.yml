@@ -141,7 +141,7 @@ services:
     networks:
       - kinopub-net
     healthcheck:
-      test: [ "CMD-SHELL", "pgrep -f 'celery worker' > /dev/null && touch /data/heartbeat_celery" ]
+      test: [ "CMD-SHELL", "pgrep -f 'celery worker' > /dev/null" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -162,7 +162,7 @@ services:
     networks:
       - kinopub-net
     healthcheck:
-      test: [ "CMD-SHELL", "pgrep -f 'celery worker' > /dev/null && touch /data/heartbeat_celery-metrics" ]
+      test: [ "CMD-SHELL", "pgrep -f 'celery worker' > /dev/null" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -184,7 +184,7 @@ services:
     networks:
       - kinopub-net
     healthcheck:
-      test: [ "CMD-SHELL", "pgrep -f 'celery beat' > /dev/null && touch /data/heartbeat_celery-beat" ]
+      test: [ "CMD-SHELL", "pgrep -f 'celery beat' > /dev/null" ]
       interval: 30s
       timeout: 10s
       retries: 3

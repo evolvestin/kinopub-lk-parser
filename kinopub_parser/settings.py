@@ -343,9 +343,6 @@ _heartbeat_base = os.getenv('HEARTBEAT_FILE', str(data_dir / 'heartbeat'))
 HEARTBEAT_SERVICES = (
     'email-listener',
     'health-monitor',
-    'celery',
-    'celery-metrics',
-    'celery-beat',
 )
 HEARTBEAT_FILES = {
     service: f'{_heartbeat_base}_{service}' for service in HEARTBEAT_SERVICES

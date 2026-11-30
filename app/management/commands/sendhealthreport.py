@@ -433,6 +433,47 @@ class Command(LoggableBaseCommand):
             }
             components_lines.append('❌ Celery: <b>Inaccessible</b>')
 
+        beat_schedule_file = settings.HEARTBEAT_DIR / 'celerybeat-schedule'
+        try:
+            beat_schedule_stat = beat_schedule_file.stat()
+            beat_last_action = datetime.fromtimestamp(
+                beat_schedule_stat.st_mtime,
+                tz=timezone.get_current_timezone(),
+            )
+            beat_age_seconds = time.time() - beat_schedule_stat.st_mtime
+            beat_status = 'ok' if beat_age_seconds <= HEARTBEAT_STALE_SECONDS else 'stale'
+            service_checks['celery_beat'] = {
+                'status': beat_status,
+                'checked_at': timezone.now().isoformat(),
+                'last_action_at': beat_last_action.isoformat(),
+                'age_seconds': round(beat_age_seconds),
+            }
+            last_actions['Celery Beat: последняя запись расписания'] = (
+                beat_last_action.isoformat()
+            )
+            if beat_status == 'ok':
+                components_lines.append(
+                    f'✅ Celery Beat: <b>OK</b> '
+                    f'(schedule {timezone.localtime(beat_last_action).strftime("%d.%m %H:%M:%S")})'
+                )
+            else:
+                has_warnings = True
+                components_lines.append(
+                    f'⚠️ Celery Beat: <b>schedule stale</b> '
+                    f'({round(beat_age_seconds)}s ago)'
+                )
+        except OSError as e:
+            has_warnings = True
+            service_checks['celery_beat'] = {
+                'status': 'missing',
+                'checked_at': timezone.now().isoformat(),
+            }
+            last_actions['Celery Beat: последняя запись расписания'] = None
+            components_lines.append(
+                f'⚠️ Celery Beat: <b>schedule state unavailable</b> '
+                f'({html_secure(str(e)[:30])})'
+            )
+
         try:
             heartbeat_dir = settings.HEARTBEAT_DIR
             hb_files = list(heartbeat_dir.glob('heartbeat_*'))
