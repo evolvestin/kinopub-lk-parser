@@ -79,6 +79,7 @@ PERSON_DETAIL_WARM_KEYS = {
 }
 SYSTEM_STATUS_SNAPSHOT_KEY = '_system_status'
 HEAVY_METRIC_AGGREGATE_WORK_MEM = '256MB'
+UNUSED_PERSON_METRIC_WORK_MEM = '128MB'
 HEAVY_METRIC_AGGREGATE_TIMEOUT_MS = 600_000
 
 
@@ -1594,32 +1595,22 @@ def calculate_duplicate_photo_urls_metric(photo_summary=None):
 def _count_duplicate_photo_groups(field: str):
     """Count duplicate-photo groups with an unresolved person exactly.
 
-    A candidate group is defined by the old GROUP BY query as: at least two
-    root persons share a non-empty photo URL and at least one row has no
-    TMDB identity.  Starting from unresolved rows and using a correlated
-    EXISTS preserves that definition while avoiding a full grouping of every
-    root person by a long text URL.
+    A candidate group has at least two root persons with the same non-empty
+    photo URL and at least one row without a TMDB identity. The covering
+    (photo_url, tmdb_id) index lets PostgreSQL compute both counts in one
+    index-only group-aggregate pass.
     """
-    other_person = Person.objects.filter(
-        master_person__isnull=True,
-        **{field: OuterRef(field)},
-    ).exclude(
-        pk=OuterRef('pk')
-    ).filter(
-        **{f'{field}__gt': ''}
-    )
-    unresolved_persons = (
+    duplicate_groups = (
         Person.objects.filter(
             master_person__isnull=True,
-            tmdb_id__isnull=True,
             **{f'{field}__gt': ''},
         )
-        .annotate(has_other=Exists(other_person))
-        .filter(has_other=True)
         .values(field)
-        .distinct()
+        .annotate(cnt=Count('*'), tmdb_id_count=Count('tmdb_id'))
+        .filter(cnt__gt=1, tmdb_id_count__lt=F('cnt'))
+        .values(field)
     )
-    return unresolved_persons.count()
+    return duplicate_groups.count()
 
 
 def _potential_duplicate_photo_groups(field: str):
@@ -2038,7 +2029,10 @@ def calculate_unused_persons_metric():
         # a full DISTINCT pass across all 15M+ ShowCrew rows.
         used_persons = ShowCrew.objects.filter(canonical_person_id=OuterRef('pk'))
 
-    with metrics_statement_timeout():
+    # The anti-join hashes millions of person ids. Keep this override local
+    # to this fresh query so it does not spill hundreds of MB to temp files
+    # under PostgreSQL's small global work_mem setting.
+    with _heavy_metric_query(UNUSED_PERSON_METRIC_WORK_MEM):
         unused_count = (
             Person.objects.filter(master_person__isnull=True)
             .annotate(has_crew=Exists(used_persons))
