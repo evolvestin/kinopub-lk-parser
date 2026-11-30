@@ -407,10 +407,10 @@ def cleanup_old_data_task():
 
 
 @shared_task
-@single_instance_task(lock_name=RedisLock.BACKUP, timeout=7200)
+@single_instance_task(lock_name=RedisLock.BACKUP, timeout=9 * 3600)
 def backup_database():
     # pg_dump uses a consistent MVCC snapshot.  It does not need to stop a
-    # browser session, and must never occupy the browser lock for six hours.
+    # browser session, and the long lock leaves room for a low-priority dump.
     BackupManager().perform_backup()
 
 

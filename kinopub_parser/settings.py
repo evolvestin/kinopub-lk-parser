@@ -274,6 +274,7 @@ TELEGRAM_BACKUP_LOCAL_FILE_MODE = True
 TELEGRAM_BACKUP_SHARED_DIR = str(data_dir / 'telegram-backups')
 TELEGRAM_BACKUP_PART_SIZE_BYTES = 1_900 * 1024 * 1024
 TELEGRAM_BACKUP_SOURCE_FILENAME = DB_BACKUP_FILENAME
+TELEGRAM_BACKUP_DUMP_MAX_MBPS = max(1, int(os.getenv('TELEGRAM_BACKUP_DUMP_MAX_MBPS', '8')))
 TELEGRAM_API_ID = os.getenv('TELEGRAM_API_ID', '').strip()
 TELEGRAM_API_HASH = os.getenv('TELEGRAM_API_HASH', '').strip()
 
@@ -514,9 +515,13 @@ if ENVIRONMENT == 'PROD':
                 # the noon Poiskkino refresh, which uses the same rating lock.
                 'schedule': crontab(minute=0, hour=2),
             },
-            'backup_database_hourly': {
+            'backup_database_morning': {
                 'task': 'app.tasks.backup_database',
-                'schedule': crontab(minute=50),  # hourly, away from the main parser starts
+                'schedule': crontab(minute=30, hour=8),  # 08:30 UTC
+            },
+            'backup_database_evening': {
+                'task': 'app.tasks.backup_database',
+                'schedule': crontab(minute=0, hour=22),  # 22:00 UTC
             },
             'run_new_episodes': {
                 'task': 'app.tasks.run_new_episodes_task',

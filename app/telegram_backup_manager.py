@@ -2,8 +2,10 @@
 
 import logging
 import os
+import shutil
 import subprocess
 import tempfile
+import time
 
 from django.conf import settings
 from django.db.models import Max
@@ -30,6 +32,60 @@ from .telegram_backup import (
 )
 
 
+def _pg_dump_command(database_name):
+    command = ['pg_dump', '--format=custom', '--file=-', database_name]
+    ionice = shutil.which('ionice')
+    nice = shutil.which('nice')
+    if ionice:
+        command = [ionice, '-c', '3', *command]
+    if nice:
+        command = [nice, '-n', '10', *command]
+    return command
+
+
+def _run_throttled_pg_dump(command, *, env, output_path, max_bytes_per_second):
+    """Stream the dump at a capped rate so PostgreSQL gets I/O breathing room."""
+    started_at = time.monotonic()
+    bytes_written = 0
+    with tempfile.TemporaryFile(mode='w+b') as stderr_file:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=stderr_file,
+            env=env,
+            bufsize=1024 * 1024,
+        )
+        try:
+            with open(output_path, 'wb') as output_file:
+                while chunk := process.stdout.read(1024 * 1024):
+                    output_file.write(chunk)
+                    bytes_written += len(chunk)
+                    target_elapsed = bytes_written / max_bytes_per_second
+                    remaining = target_elapsed - (time.monotonic() - started_at)
+                    if remaining > 0:
+                        time.sleep(remaining)
+            return_code = process.wait()
+        except BaseException:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            raise
+        finally:
+            process.stdout.close()
+
+        if return_code:
+            stderr_file.seek(0, os.SEEK_END)
+            end = stderr_file.tell()
+            stderr_file.seek(max(0, end - 500))
+            stderr = stderr_file.read().decode('utf-8', errors='replace')
+            raise RuntimeError('pg_dump failed: ' + stderr)
+
+    return bytes_written, time.monotonic() - started_at
+
+
 class BackupManager:
     """Create PostgreSQL custom dumps and store them in Telegram."""
 
@@ -44,7 +100,7 @@ class BackupManager:
         if settings.LOCAL_RUN or settings.DEBUG or settings.ENVIRONMENT != 'PROD':
             logging.info('Backup scheduling is disabled outside production.')
             return
-        logging.info('Database backup requested; hourly Celery schedule will check it.')
+        logging.info('Database backup requested; the next scheduled backup window will check it.')
 
     @staticmethod
     def _database_changed_since(last_backup_timestamp):
@@ -95,14 +151,8 @@ class BackupManager:
             os.chmod(backup_file_path, 0o644)
 
         try:
-            result = subprocess.run(
-                [
-                    'pg_dump',
-                    '--format=custom',
-                    '--file',
-                    backup_file_path,
-                    db_conf['NAME'],
-                ],
+            dump_bytes, dump_seconds = _run_throttled_pg_dump(
+                _pg_dump_command(db_conf['NAME']),
                 env={
                     **os.environ,
                     'PGPASSWORD': db_conf.get('PASSWORD', ''),
@@ -110,14 +160,19 @@ class BackupManager:
                     'PGPORT': str(db_conf.get('PORT', '5432')),
                     'PGUSER': db_conf.get('USER', ''),
                 },
-                capture_output=True,
-                text=True,
+                output_path=backup_file_path,
+                max_bytes_per_second=settings.TELEGRAM_BACKUP_DUMP_MAX_MBPS * 1024 * 1024,
             )
-            if result.returncode:
-                raise RuntimeError('pg_dump failed: ' + result.stderr[-500:])
             if not os.path.exists(backup_file_path) or os.path.getsize(backup_file_path) == 0:
                 raise RuntimeError('pg_dump produced no backup file')
+            logging.info(
+                'PostgreSQL backup dump complete: bytes=%d seconds=%.1f max_mbps=%d',
+                dump_bytes,
+                dump_seconds,
+                settings.TELEGRAM_BACKUP_DUMP_MAX_MBPS,
+            )
 
+            upload_started_at = time.monotonic()
             try:
                 backup = upload_backup(
                     backup_file_path,
@@ -134,6 +189,10 @@ class BackupManager:
                 backup.id,
                 backup.part_count,
                 backup.size_bytes,
+            )
+            logging.info(
+                'Telegram backup upload complete: seconds=%.1f',
+                time.monotonic() - upload_started_at,
             )
             return backup
         finally:

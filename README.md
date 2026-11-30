@@ -48,6 +48,12 @@ using the existing KinoPub `BOT_TOKEN`. Each backup is stored as Telegram
 documents plus a portable JSON manifest; restore can use the manifest file ID
 without the local backup index.
 
+Production checks for database changes and creates a backup at 08:30 and
+22:00 UTC. The dump stream is capped at 8 MiB/s by default and `pg_dump` runs
+with low CPU and idle I/O priority. Set `TELEGRAM_BACKUP_DUMP_MAX_MBPS` to
+adjust the rate; backups can take longer so foreground database work stays
+responsive.
+
 The local Telegram Bot API service is included in Compose by default and is
 required for the current 1,900 MiB part size. Add only these two Telegram API
 application credentials to `.env` when enabling the service:
