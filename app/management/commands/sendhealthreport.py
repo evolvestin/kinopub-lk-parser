@@ -141,6 +141,7 @@ class Command(LoggableBaseCommand):
         )
 
     def handle(self, *args, **options):
+        command_started = time.monotonic()
         mode = options['mode']
         bot_token = settings.BOT_TOKEN
         chat_id = settings.DEV_CHANNEL_ID
@@ -337,7 +338,8 @@ class Command(LoggableBaseCommand):
             components_lines.append(f'❌ Redis/Queue: <b>Error</b> ({html_secure(str(e)[:30])})')
 
         try:
-            inspect = celery_app.control.inspect(timeout=5)
+            inspect_timeout = 2 if mode == 'fast' else 5
+            inspect = celery_app.control.inspect(timeout=inspect_timeout)
             ping = inspect.ping()
             worker_count = len(ping) if ping else 0
             if worker_count > 0:
@@ -421,6 +423,7 @@ class Command(LoggableBaseCommand):
                         'mode': 'fast',
                         'status': status,
                         'checked_at': timezone.localtime(now).isoformat(),
+                        'duration_seconds': round(time.monotonic() - command_started, 3),
                         'metrics': fast_metric_values,
                         'metric_errors': fast_metric_errors,
                         'components': components_lines[1:],
