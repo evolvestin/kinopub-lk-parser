@@ -54,6 +54,9 @@ with low CPU and idle I/O priority. Set `TELEGRAM_BACKUP_DUMP_MAX_MBPS` to
 adjust the rate; backups can take longer so foreground database work stays
 responsive.
 
+See [docs/database-backups.md](docs/database-backups.md) for the schedule and
+load-control rationale, plus production measurement status.
+
 The local Telegram Bot API service is included in Compose by default and is
 required for the current 1,900 MiB part size. Add only these two Telegram API
 application credentials to `.env` when enabling the service:
