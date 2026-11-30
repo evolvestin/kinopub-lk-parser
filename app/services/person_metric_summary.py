@@ -303,23 +303,31 @@ def _adjust_person_metric_rollups(canonical_ids, multiplier, cursor):
         f'''
         SELECT
             COUNT(*),
-            COUNT(*) FILTER (WHERE cardinality(ru_roles) > 0),
-            COUNT(*) FILTER (WHERE cardinality(en_roles) > 0)
-        FROM {SUMMARY_TABLE}
-        WHERE canonical_person_id = ANY(%s)
+            COUNT(*) FILTER (WHERE cardinality(summary.ru_roles) > 0),
+            COUNT(*) FILTER (WHERE cardinality(summary.en_roles) > 0),
+            COUNT(*) FILTER (WHERE person.master_person_id IS NOT NULL)
+        FROM {SUMMARY_TABLE} summary
+        JOIN app_person person ON person.id = summary.canonical_person_id
+        WHERE summary.canonical_person_id = ANY(%s)
         ''',
         [canonical_ids],
     )
-    used_count, ru_known_count, en_known_count = cursor.fetchone()
+    used_count, ru_known_count, en_known_count, non_root_used_count = cursor.fetchone()
     cursor.execute(
         f'''
         UPDATE {STATE_TABLE}
         SET used_person_count = GREATEST(0, used_person_count + %s),
             ru_known_person_count = GREATEST(0, ru_known_person_count + %s),
-            en_known_person_count = GREATEST(0, en_known_person_count + %s)
+            en_known_person_count = GREATEST(0, en_known_person_count + %s),
+            non_root_used_person_count = GREATEST(0, non_root_used_person_count + %s)
         WHERE id = 1
         ''',
-        [multiplier * used_count, multiplier * ru_known_count, multiplier * en_known_count],
+        [
+            multiplier * used_count,
+            multiplier * ru_known_count,
+            multiplier * en_known_count,
+            multiplier * non_root_used_count,
+        ],
     )
 
 
@@ -428,6 +436,12 @@ def _rebuild_person_metric_rollups():
                     SELECT COUNT(*) FROM app_person WHERE master_person_id IS NULL
                 ),
                 used_person_count = (SELECT COUNT(*) FROM {SUMMARY_TABLE}),
+                non_root_used_person_count = (
+                    SELECT COUNT(*)
+                    FROM {SUMMARY_TABLE} summary
+                    JOIN app_person person ON person.id = summary.canonical_person_id
+                    WHERE person.master_person_id IS NOT NULL
+                ),
                 ru_known_person_count = (
                     SELECT COUNT(*) FROM {SUMMARY_TABLE} WHERE cardinality(ru_roles) > 0
                 ),

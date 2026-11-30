@@ -1029,6 +1029,7 @@ class PersonMetricSummaryState(models.Model):
     ru_known_person_count = models.BigIntegerField(default=0)
     en_known_person_count = models.BigIntegerField(default=0)
     used_person_count = models.BigIntegerField(default=0)
+    non_root_used_person_count = models.BigIntegerField(default=0)
 
 
 class PersonMetricAggregate(models.Model):

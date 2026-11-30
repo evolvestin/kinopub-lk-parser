@@ -4,7 +4,6 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 
 from app.models import (
-    PersonMetricSummary,
     PersonMetricSummaryDirty,
     PersonMetricSummaryState,
     PersonPhotoGroup,
@@ -103,14 +102,9 @@ def calculate_duplicate_photo_urls_metric_fast():
 
 def calculate_unused_persons_metric_fast():
     state = PersonMetricSummaryState.objects.filter(id=1).values(
-        'root_person_count', 'used_person_count'
+        'root_person_count', 'used_person_count', 'non_root_used_person_count'
     ).get()
-    # The summary table may contain an old alias row after a person merge.
-    # Exclude those rows instead of clipping a negative difference to zero.
-    non_root_used = PersonMetricSummary.objects.filter(
-        canonical_person__master_person__isnull=False
-    ).count()
-    used_root = state['used_person_count'] - non_root_used
+    used_root = state['used_person_count'] - state['non_root_used_person_count']
     if used_root < 0 or used_root > state['root_person_count']:
         raise FastHealthMetricsUnavailable('Person metric aggregate counters are inconsistent.')
     return [{'name': 'Без ролей', 'value': state['root_person_count'] - used_root}]

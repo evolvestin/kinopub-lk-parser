@@ -413,7 +413,7 @@ class Command(LoggableBaseCommand):
             components_lines.append(f'❌ Redis/Queue: <b>Error</b> ({html_secure(str(e)[:30])})')
 
         try:
-            inspect_timeout = 2 if mode == 'fast' else 5
+            inspect_timeout = 0.5 if mode == 'fast' else 5
             inspect = celery_app.control.inspect(timeout=inspect_timeout)
             ping = inspect.ping()
             worker_count = len(ping) if ping else 0
