@@ -40,7 +40,6 @@ from app.services.health_metric_fast import (
     FastHealthMetricsUnavailable,
     prepare_fast_health_metrics,
 )
-from app.services.compose_health import get_compose_service_health
 from kinopub_parser import celery_app
 from shared.constants import RedisQueue
 from shared.html_helper import html_secure
@@ -359,47 +358,27 @@ class Command(LoggableBaseCommand):
         )
 
         try:
-            compose_services = get_compose_service_health()
-            service_checks['compose'] = compose_services
-            for service, check in compose_services.items():
-                state = check['status']
-                if state in ('missing', 'unavailable', 'unhealthy'):
-                    is_critical = True
-                    components_lines.append(
-                        f'❌ Container {html_secure(service)}: '
-                        f'<b>{html_secure(state)}</b>'
-                    )
-                elif state == 'starting':
-                    has_warnings = True
-                    components_lines.append(
-                        f'⚠️ Container {html_secure(service)}: <b>starting</b>'
-                    )
-                else:
-                    healthcheck = check.get('healthcheck', 'unknown')
-                    last_check = check.get('last_healthcheck_at')
-                    components_lines.append(
-                        f'✅ Container {html_secure(service)}: <b>{html_secure(healthcheck)}</b>'
-                        + (f' (check {html_secure(last_check)})' if last_check else '')
-                    )
-        except Exception as e:
-            is_critical = True
-            service_checks['compose'] = {'status': 'error', 'error': str(e)[:120]}
-            components_lines.append(
-                f'❌ Compose services: <b>Unavailable</b> ({html_secure(str(e)[:30])})'
-            )
-
-        try:
             with connection.cursor() as cursor:
                 cursor.execute(
                     'SELECT pg_size_pretty(pg_database_size(current_database())), '
                     '(SELECT count(*) FROM pg_stat_activity);'
                 )
                 db_size, conn_count = cursor.fetchone()
+            service_checks['database'] = {
+                'status': 'ok',
+                'checked_at': timezone.now().isoformat(),
+                'connections': conn_count,
+            }
             components_lines.append(
                 f'✅ Database: <b>OK</b> ({html_secure(db_size)}, {conn_count} conn)'
             )
         except Exception as e:
             is_critical = True
+            service_checks['database'] = {
+                'status': 'error',
+                'checked_at': timezone.now().isoformat(),
+                'error': str(e)[:120],
+            }
             components_lines.append(f'❌ Database: <b>Error</b> ({html_secure(str(e)[:30])})')
 
         try:
@@ -407,9 +386,23 @@ class Command(LoggableBaseCommand):
             q_det = r.scard(RedisQueue.UPDATE_DETAILS)
             q_dur = r.scard(RedisQueue.UPDATE_DURATIONS)
             q_def = r.llen('celery')
+            service_checks['redis'] = {
+                'status': 'ok',
+                'checked_at': timezone.now().isoformat(),
+                'queues': {
+                    'update_details': q_det,
+                    'update_durations': q_dur,
+                    'celery': q_def,
+                },
+            }
             components_lines.append(f'✅ Redis/Queue: <b>OK</b> (Q: {q_det}/{q_dur}/{q_def})')
         except Exception as e:
             is_critical = True
+            service_checks['redis'] = {
+                'status': 'error',
+                'checked_at': timezone.now().isoformat(),
+                'error': str(e)[:120],
+            }
             components_lines.append(f'❌ Redis/Queue: <b>Error</b> ({html_secure(str(e)[:30])})')
 
         try:
@@ -418,12 +411,26 @@ class Command(LoggableBaseCommand):
             ping = inspect.ping()
             worker_count = len(ping) if ping else 0
             if worker_count > 0:
+                service_checks['celery_workers'] = {
+                    'status': 'ok',
+                    'checked_at': timezone.now().isoformat(),
+                    'workers': sorted(ping),
+                }
                 components_lines.append(f'✅ Celery: <b>OK</b> ({worker_count} active)')
             else:
                 is_critical = True
+                service_checks['celery_workers'] = {
+                    'status': 'error',
+                    'checked_at': timezone.now().isoformat(),
+                    'workers': [],
+                }
                 components_lines.append('❌ Celery: <b>No workers</b>')
         except Exception:
             is_critical = True
+            service_checks['celery_workers'] = {
+                'status': 'error',
+                'checked_at': timezone.now().isoformat(),
+            }
             components_lines.append('❌ Celery: <b>Inaccessible</b>')
 
         try:
@@ -438,6 +445,39 @@ class Command(LoggableBaseCommand):
                 active_count, stale_services, deleted_count = collect_heartbeat_status(
                     heartbeat_dir, expected_services
                 )
+                heartbeat_checked_at = timezone.now().isoformat()
+                heartbeat_status = 'warning' if stale_services else 'ok'
+                heartbeat_service_details = {}
+                for service in expected_services:
+                    heartbeat_file = heartbeat_dir / f'heartbeat_{service}'
+                    try:
+                        heartbeat_time = datetime.fromtimestamp(
+                            heartbeat_file.stat().st_mtime,
+                            tz=timezone.get_current_timezone(),
+                        )
+                        heartbeat_service_details[service] = {
+                            'status': (
+                                'stale'
+                                if time.time() - heartbeat_file.stat().st_mtime
+                                > HEARTBEAT_STALE_SECONDS
+                                else 'ok'
+                            ),
+                            'last_action_at': heartbeat_time.isoformat(),
+                        }
+                        last_actions[f'{service} heartbeat'] = heartbeat_time.isoformat()
+                    except OSError:
+                        heartbeat_service_details[service] = {
+                            'status': 'missing',
+                            'last_action_at': None,
+                        }
+                        last_actions[f'{service} heartbeat'] = None
+                service_checks['heartbeats'] = {
+                    'status': heartbeat_status,
+                    'checked_at': heartbeat_checked_at,
+                    'active_count': active_count,
+                    'stale_services': stale_services,
+                    'services': heartbeat_service_details,
+                }
 
                 if stale_services:
                     has_warnings = True
@@ -452,6 +492,11 @@ class Command(LoggableBaseCommand):
                         msg += f' <small>(cleaned {deleted_count} ghost files)</small>'
                     components_lines.append(msg)
         except Exception as e:
+            service_checks['heartbeats'] = {
+                'status': 'error',
+                'checked_at': timezone.now().isoformat(),
+                'error': str(e)[:120],
+            }
             components_lines.append(
                 f'⚠️ Heartbeat: <b>Error scanning dir</b> ({html_secure(str(e)[:20])})'
             )
@@ -459,11 +504,20 @@ class Command(LoggableBaseCommand):
         try:
             total, used, free = shutil.disk_usage('/data')
             percent = (used / total) * 100
+            service_checks['storage'] = {
+                'status': 'ok',
+                'checked_at': timezone.now().isoformat(),
+                'free_gib': free // (2**30),
+            }
             components_lines.append(
                 f'✅ Storage: <b>OK</b> ({free // (2**30)}GB free, {percent:.1f}% used)'
             )
         except Exception:
             is_critical = True
+            service_checks['storage'] = {
+                'status': 'error',
+                'checked_at': timezone.now().isoformat(),
+            }
             components_lines.append('❌ Storage: <b>Access Error</b>')
 
         if is_critical:

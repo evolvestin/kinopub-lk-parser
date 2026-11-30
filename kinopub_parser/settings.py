@@ -340,7 +340,13 @@ CODE_LIFETIME_MINUTES = 15
 _heartbeat_base = os.getenv('HEARTBEAT_FILE', str(data_dir / 'heartbeat'))
 # These names are logical service identities, not container hostnames. Docker
 # assigns a new hostname whenever a service is recreated.
-HEARTBEAT_SERVICES = ('email-listener', 'health-monitor')
+HEARTBEAT_SERVICES = (
+    'email-listener',
+    'health-monitor',
+    'celery',
+    'celery-metrics',
+    'celery-beat',
+)
 HEARTBEAT_FILES = {
     service: f'{_heartbeat_base}_{service}' for service in HEARTBEAT_SERVICES
 }

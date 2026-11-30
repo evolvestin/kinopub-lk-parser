@@ -141,7 +141,7 @@ services:
     networks:
       - kinopub-net
     healthcheck:
-      test: [ "CMD-SHELL", "pgrep -f 'celery worker' > /dev/null" ]
+      test: [ "CMD-SHELL", "pgrep -f 'celery worker' > /dev/null && touch /data/heartbeat_celery" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -162,7 +162,7 @@ services:
     networks:
       - kinopub-net
     healthcheck:
-      test: [ "CMD-SHELL", "pgrep -f 'celery worker' > /dev/null" ]
+      test: [ "CMD-SHELL", "pgrep -f 'celery worker' > /dev/null && touch /data/heartbeat_celery-metrics" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -184,7 +184,7 @@ services:
     networks:
       - kinopub-net
     healthcheck:
-      test: [ "CMD-SHELL", "pgrep -f 'celery beat' > /dev/null" ]
+      test: [ "CMD-SHELL", "pgrep -f 'celery beat' > /dev/null && touch /data/heartbeat_celery-beat" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -220,7 +220,7 @@ services:
       web:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import json, urllib.request; response = urllib.request.urlopen('http://127.0.0.1:8081/api/get_me', timeout=5); assert json.load(response).get('ok') is True"]
+      test: ["CMD", "python", "-c", "import json, urllib.request; response = urllib.request.urlopen('http://telegram-bot:8081/api/get_me', timeout=5); assert json.load(response).get('ok') is True"]
       interval: 60s
       timeout: 10s
       retries: 3
