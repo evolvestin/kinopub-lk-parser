@@ -190,6 +190,22 @@ class Person(BaseModel):
                 & ~Q(kp_photo_url=''),
             ),
             models.Index(
+                fields=['tmdb_photo_url', 'id'],
+                name='idx_person_tmdb_dupe_unres',
+                condition=Q(master_person__isnull=True)
+                & Q(tmdb_id__isnull=True)
+                & Q(tmdb_photo_url__isnull=False)
+                & ~Q(tmdb_photo_url=''),
+            ),
+            models.Index(
+                fields=['kp_photo_url', 'id'],
+                name='idx_person_kp_dupe_unres',
+                condition=Q(master_person__isnull=True)
+                & Q(tmdb_id__isnull=True)
+                & Q(kp_photo_url__isnull=False)
+                & ~Q(kp_photo_url=''),
+            ),
+            models.Index(
                 fields=['tmdb_photo_url', 'tmdb_id'],
                 name='idx_person_tmdb_dupe_identity',
                 condition=Q(master_person__isnull=True)
@@ -401,7 +417,6 @@ class Show(BaseModel):
     tmdb_enrichment_checked_at = models.DateTimeField(
         null=True,
         blank=True,
-        db_index=True,
         verbose_name='TMDB enrichment checked at',
     )
     poiskkino_updated_at = models.DateTimeField(
@@ -561,10 +576,11 @@ class Show(BaseModel):
             ),
             models.Index(
                 fields=['type', 'id'],
-                name='idx_show_missing_kp_v2',
-                condition=Q(kinopoisk_url__isnull=False)
-                & ~Q(kinopoisk_url='')
-                & Q(kinopoisk_rating_available=True),
+                name='idx_show_imdb_missing_avail',
+                condition=Q(imdb_url__isnull=False)
+                & ~Q(imdb_url='')
+                & Q(imdb_rating__isnull=True)
+                & Q(imdb_rating_available=True),
             ),
             models.Index(
                 fields=['type', 'id'],
@@ -585,6 +601,13 @@ class Show(BaseModel):
                 fields=['type', 'id'],
                 name='idx_show_tmdb_type_id',
                 condition=Q(tmdb_id__isnull=False) & Q(kinopub_id__isnull=True),
+            ),
+            models.Index(
+                fields=['updated_at', 'id'],
+                include=['tmdb_id', 'type'],
+                name='idx_show_tmdb_enrich_queue',
+                condition=Q(tmdb_id__isnull=False)
+                & Q(tmdb_enrichment_checked_at__isnull=True),
             ),
             models.Index(
                 fields=['type', 'id'],
@@ -1136,6 +1159,13 @@ class UserStatsAggregate(models.Model):
                 fields=['user', 'scope', 'year'],
                 name='uniq_user_stats_aggregate_period',
                 nulls_distinct=False,
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=['id'],
+                name='user_stats_dirty_id_idx',
+                condition=Q(dirty=True),
             ),
         ]
 

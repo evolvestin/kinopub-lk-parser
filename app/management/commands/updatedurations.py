@@ -4,7 +4,6 @@ import time
 from datetime import datetime
 
 from django.core.management.base import CommandError
-from django.db.models import Q
 
 from app.telegram_backup_manager import BackupManager
 from app.history_parser import (
@@ -48,6 +47,7 @@ class Command(LoggableBaseCommand):
         specific_id = options.get('id')
 
         show_ids_to_update = []
+        error_log_ids_by_show = {}
 
         if specific_id:
             logging.info(f'Forcing duration update for specific Show ID: {specific_id}...')
@@ -101,13 +101,15 @@ class Command(LoggableBaseCommand):
                     level='ERROR',
                     message__contains='show',
                     created_at__gte=anchor_date,
-                ).values_list('message', flat=True)
+                ).values_list('id', 'message')
 
                 error_ids = set()
-                for msg in error_logs:
+                for log_id, msg in error_logs:
                     match = re.search(r'show (?:id|ID)\s*(\d+)', msg, re.IGNORECASE)
                     if match:
-                        error_ids.add(int(match.group(1)))
+                        show_id = int(match.group(1))
+                        error_ids.add(show_id)
+                        error_log_ids_by_show.setdefault(show_id, []).append(log_id)
 
                 all_series_ids = Show.objects.filter(type=target_show_type).values_list(
                     'id', flat=True
@@ -127,11 +129,17 @@ class Command(LoggableBaseCommand):
                 logging.info(f'{msg}...')
 
                 error_ids = set()
-                error_logs = LogEntry.objects.filter(level='ERROR', message__contains='show id')
+                error_logs = LogEntry.objects.filter(
+                    level='ERROR', message__icontains='show id'
+                ).only('id', 'message')
                 for log in error_logs:
                     match = re.search(r'show id(\d+)', log.message)
                     if match:
                         error_ids.add(int(match.group(1)))
+                    cleanup_match = re.search(r'show id\s*(\d+)', log.message, re.IGNORECASE)
+                    if cleanup_match:
+                        show_id = int(cleanup_match.group(1))
+                        error_log_ids_by_show.setdefault(show_id, []).append(log.id)
 
                 base_qs = Show.objects.all()
                 if target_show_type:
@@ -188,11 +196,9 @@ class Command(LoggableBaseCommand):
                     logging.info(f'Finished processing durations for show ID {show_id}.')
 
                     if not specific_id:
-                        LogEntry.objects.filter(
-                            Q(message__icontains=f'show id {show_id}')
-                            | Q(message__icontains=f'show id{show_id}'),
-                            level='ERROR',
-                        ).delete()
+                        log_ids = error_log_ids_by_show.get(show_id)
+                        if log_ids:
+                            LogEntry.objects.filter(id__in=log_ids).delete()
 
                     updated_count += 1
                 except Show.DoesNotExist:

@@ -2043,6 +2043,9 @@ def calculate_unused_persons_metric():
             Person.objects.filter(master_person__isnull=True)
             .annotate(has_crew=Exists(used_persons))
             .filter(has_crew=False)
+            # Keep the anti-join count narrow; otherwise Django wraps a wide
+            # Person row in a subquery before counting it.
+            .values('id')
             .count()
         )
     return [{'name': 'Без ролей', 'value': unused_count}]

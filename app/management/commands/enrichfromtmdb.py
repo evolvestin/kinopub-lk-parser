@@ -4,11 +4,11 @@ import time
 import requests
 from celery.exceptions import SoftTimeLimitExceeded
 from django import db
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from app.management.base import LoggableBaseCommand
-from app.models import Show
+from app.models import Show, ShowCrew
 from app.services.tmdb_client import sync_show_from_tmdb
 
 logger = logging.getLogger(__name__)
@@ -29,20 +29,29 @@ class Command(LoggableBaseCommand):
         limit = options.get('limit', 5000)
         logging.info(f'Starting TMDB enrichment task. Target limit: {limit}')
 
+        genre_rows = Show.genres.through.objects.filter(show_id=OuterRef('pk'))
+        country_rows = Show.countries.through.objects.filter(show_id=OuterRef('pk'))
+        crew_rows = ShowCrew.objects.filter(show_id=OuterRef('pk'))
         candidates = list(
-            Show.objects.filter(tmdb_id__isnull=False)
-            .filter(tmdb_enrichment_checked_at__isnull=True)
+            Show.objects.filter(
+                tmdb_id__isnull=False,
+                tmdb_enrichment_checked_at__isnull=True,
+            )
+            .annotate(
+                has_genres=Exists(genre_rows),
+                has_countries=Exists(country_rows),
+                has_crew=Exists(crew_rows),
+            )
             .filter(
                 Q(plot__isnull=True)
                 | Q(plot='')
-                | Q(genres__isnull=True)
-                | Q(countries__isnull=True)
                 | Q(year__isnull=True)
-                | Q(showcrew__isnull=True)
+                | Q(has_genres=False)
+                | Q(has_countries=False)
+                | Q(has_crew=False)
             )
-            .order_by('updated_at')
-            .values_list('id', 'tmdb_id', 'type')
-            .distinct()[:limit]
+            .order_by('updated_at', 'id')
+            .values_list('id', 'tmdb_id', 'type')[:limit]
         )
 
         if not candidates:
