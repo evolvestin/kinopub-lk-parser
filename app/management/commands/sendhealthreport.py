@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 import shutil
@@ -33,6 +34,11 @@ from app.services.metrics import (
     calculate_unmapped_genres_metric,
     calculate_unused_persons_metric,
     metrics_statement_timeout,
+)
+from app.services.health_metric_fast import (
+    FAST_HEALTH_DATA_CHECKS,
+    FastHealthMetricsUnavailable,
+    prepare_fast_health_metrics,
 )
 from kinopub_parser import celery_app
 from shared.constants import RedisQueue
@@ -124,13 +130,22 @@ def _send_telegram_report(bot_token: str, chat_id: str, message_text: str) -> bo
 
 
 class Command(LoggableBaseCommand):
-    help = 'Gathers live critical metrics and container statuses, and sends a report to Telegram.'
+    help = 'Collects health metrics; fast prints JSON and strict sends the daily Telegram report.'
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--mode',
+            choices=('fast', 'strict'),
+            default='fast',
+            help='fast uses exact maintained aggregates; strict queries source tables directly.',
+        )
 
     def handle(self, *args, **options):
+        mode = options['mode']
         bot_token = settings.BOT_TOKEN
         chat_id = settings.DEV_CHANNEL_ID
 
-        if not bot_token or not chat_id:
+        if mode == 'strict' and (not bot_token or not chat_id):
             logging.error('BOT_TOKEN or DEV_CHANNEL_ID is not configured.')
             return
 
@@ -138,6 +153,8 @@ class Command(LoggableBaseCommand):
         is_critical = False
         has_warnings = False
         metrics_lines = []
+        fast_metric_values = {}
+        fast_metric_errors = []
 
         def _get_latest_dt(qs, field):
             try:
@@ -229,7 +246,7 @@ class Command(LoggableBaseCommand):
         except Exception as e:
             metrics_lines.append(f'⚠️ Ошибка подсчета ошибок: {html_secure(e)}')
 
-        data_checks = [
+        strict_data_checks = [
             ('Нет рейтинга KP', calculate_missing_kp_metric, 'value'),
             ('Нет рейтинга IMDb', calculate_missing_imdb_metric, 'value'),
             ('KinoPub без года', calculate_missing_year_metric, 'value'),
@@ -242,17 +259,55 @@ class Command(LoggableBaseCommand):
             ('Одинаковые фото (дубли)', calculate_duplicate_photo_urls_metric, 'value'),
             ('Персоны без ролей', calculate_unused_persons_metric, 'value'),
         ]
+        data_checks = strict_data_checks
+
+        if mode == 'fast':
+            try:
+                with metrics_statement_timeout():
+                    prepare_fast_health_metrics()
+                data_checks = FAST_HEALTH_DATA_CHECKS
+            except FastHealthMetricsUnavailable as e:
+                logger.warning('Fast health metrics unavailable: %s', e)
+                metrics_lines.append(
+                    f'⚠️ Быстрые метрики временно недоступны: {html_secure(e)}'
+                )
+                fast_metric_errors.append(str(e))
+                has_warnings = True
+                data_checks = []
+            except Exception as e:
+                logger.exception('Could not synchronize fast health metric aggregates.')
+                metrics_lines.append(
+                    f'⚠️ Не удалось обновить быстрые агрегаты: {html_secure(e)}'
+                )
+                fast_metric_errors.append(str(e))
+                has_warnings = True
+                data_checks = []
 
         with metrics_statement_timeout():
             for label, func, sum_key in data_checks:
+                started_at = time.monotonic()
+                total = None
                 try:
                     total = sum(item.get(sum_key, 0) for item in func())
+                    if mode == 'fast':
+                        fast_metric_values[label] = total
                     if total > 0:
                         metrics_lines.append(f'• {html_secure(label)}: <b>{total}</b>')
                         has_warnings = True
                 except Exception as e:
+                    if mode == 'fast':
+                        fast_metric_errors.append(f'{label}: {e}')
                     metrics_lines.append(
                         f'⚠️ Ошибка метрики {html_secure(label)}: {html_secure(e)}'
+                    )
+                finally:
+                    log_metric_time = logger.info if mode == 'strict' else logger.debug
+                    log_metric_time(
+                        'Health metric mode=%s name=%s seconds=%.3f value=%s',
+                        mode,
+                        label,
+                        time.monotonic() - started_at,
+                        total,
                     )
 
         components_lines = ['\n<b>Статусы:</b>']
@@ -357,6 +412,23 @@ class Command(LoggableBaseCommand):
             report_parts.append('⚠️ Посещаемость сайта: недоступна')
         report_parts.extend(components_lines)
         message_text = '\n'.join(report_parts)
+
+        if mode == 'fast':
+            status = 'critical' if is_critical else 'warning' if has_warnings else 'ok'
+            self.stdout.write(
+                json.dumps(
+                    {
+                        'mode': 'fast',
+                        'status': status,
+                        'checked_at': timezone.localtime(now).isoformat(),
+                        'metrics': fast_metric_values,
+                        'metric_errors': fast_metric_errors,
+                        'components': components_lines[1:],
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return
 
         success = _send_telegram_report(bot_token, chat_id, message_text)
         if success:
