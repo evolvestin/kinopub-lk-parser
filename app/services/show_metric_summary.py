@@ -148,7 +148,7 @@ def _adjust_aggregate(show_ids, multiplier, cursor):
     cursor.execute(f'DELETE FROM {AGGREGATE_TABLE} WHERE value <= 0')
 
 
-def refresh_dirty_show_metric_summaries(batch_size=20000):
+def refresh_dirty_show_metric_summaries(batch_size=20000, max_rows=None):
     if not show_metric_summary_ready():
         return 0
 
@@ -157,6 +157,12 @@ def refresh_dirty_show_metric_summaries(batch_size=20000):
     while True:
         with transaction.atomic():
             with connection.cursor() as cursor:
+                current_batch_size = batch_size
+                if max_rows is not None:
+                    remaining = max_rows - processed
+                    if remaining <= 0:
+                        break
+                    current_batch_size = min(batch_size, remaining)
                 cursor.execute(
                     f'''
                     DELETE FROM {DIRTY_TABLE}
@@ -166,7 +172,7 @@ def refresh_dirty_show_metric_summaries(batch_size=20000):
                     )
                     RETURNING show_id
                     ''',
-                    [batch_size],
+                    [current_batch_size],
                 )
                 show_ids = [row[0] for row in cursor.fetchall()]
                 if not show_ids:

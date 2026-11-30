@@ -18,21 +18,9 @@ from app.services.metrics import (
     calculate_missing_country_meta_metric,
     calculate_unmapped_genres_metric,
 )
-from app.services.person_metric_summary import (
-    person_metric_summary_ready,
-    refresh_dirty_person_metric_summaries,
-)
-from app.services.person_photo_metric_summary import (
-    person_photo_metric_summary_ready,
-    refresh_dirty_person_photo_groups,
-)
-from app.services.show_metric_summary import (
-    refresh_dirty_show_metric_summaries,
-    show_metric_summary_ready,
-)
-
-MAX_PENDING_HEALTH_METRIC_ROWS = 5_000
-MAX_REFRESH_ATTEMPTS = 2
+from app.services.person_metric_summary import person_metric_summary_ready
+from app.services.person_photo_metric_summary import person_photo_metric_summary_ready
+from app.services.show_metric_summary import show_metric_summary_ready
 
 
 class FastHealthMetricsUnavailable(RuntimeError):
@@ -40,7 +28,7 @@ class FastHealthMetricsUnavailable(RuntimeError):
 
 
 def prepare_fast_health_metrics():
-    """Drain a bounded dirty queue so subsequent independent reads are exact."""
+    """Require maintained aggregates to be caught up before returning values."""
     if not (
         show_metric_summary_ready()
         and person_metric_summary_ready()
@@ -53,22 +41,9 @@ def prepare_fast_health_metrics():
         PersonMetricSummaryDirty,
         PersonPhotoGroupDirty,
     )
-    for _attempt in range(MAX_REFRESH_ATTEMPTS):
-        pending = sum(model.objects.count() for model in dirty_models)
-        if pending > MAX_PENDING_HEALTH_METRIC_ROWS:
-            raise FastHealthMetricsUnavailable(
-                f'{pending} aggregate updates are pending; daily strict mode is required.'
-            )
-        if pending == 0:
-            return
-
-        refresh_dirty_show_metric_summaries()
-        refresh_dirty_person_metric_summaries()
-        refresh_dirty_person_photo_groups()
-
     if any(model.objects.exists() for model in dirty_models):
         raise FastHealthMetricsUnavailable(
-            'Aggregate updates are still arriving; retry fast mode or run strict mode.'
+            'Health metric aggregates are catching up; retry fast mode shortly.'
         )
 
 
