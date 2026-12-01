@@ -67,7 +67,7 @@ def expire_inactive_health_users(*, now=None):
         (HealthUserActivity.SOURCE_TELEGRAM_BOT, 'bot_users_active_24h'),
         (HealthUserActivity.SOURCE_WEBAPP, 'webapp_users_active_24h'),
     ):
-        count, _ = HealthUserActivity.objects.filter(
+        count = HealthUserActivity.objects.filter(
             source=source,
             active_24h=True,
             last_seen_at__lt=cutoff,
