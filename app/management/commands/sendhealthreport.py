@@ -662,13 +662,14 @@ class Command(LoggableBaseCommand):
             last_actions['Последнее посещение сайта'] = None
         if user_counts is not None:
             report_parts.append(
-                '👥 Пользователи: бот '
-                f'{user_counts["telegram_bot"]["active"]} активных из '
-                f'{user_counts["telegram_bot"]["total"]}, WebApp '
-                f'{user_counts["webapp"]["total"]} с аналитическими событиями'
+                '👥 Всего: Telegram — '
+                f'{user_counts["telegram_bot"]["total"]} пользователей; WebApp — '
+                f'{user_counts["webapp"]["total"]} пользователей с событиями (за всё время)'
             )
             report_parts.append(
-                '👥 Активные пользователи за 24 ч: бот '
+                '👤 Бот не заблокирован у '
+                f'{user_counts["telegram_bot"]["active"]} из '
+                f'{user_counts["telegram_bot"]["total"]}; активность за последние 24 ч: бот '
                 f'{user_counts["telegram_bot"]["active_24h"]}, WebApp '
                 f'{user_counts["webapp"]["active_24h"]}'
             )
