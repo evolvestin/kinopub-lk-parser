@@ -2,11 +2,14 @@ import logging
 import threading
 import time
 
-from django.core.management import call_command
 from django.db import close_old_connections
 from django.utils import timezone
 
 from app.management.base import LoggableBaseCommand
+from app.services.strict_health_delivery import (
+    alert_if_strict_health_report_is_stuck,
+    run_strict_health_report_if_due,
+)
 from app.utils import update_heartbeat
 
 logger = logging.getLogger(__name__)
@@ -38,13 +41,15 @@ class Command(LoggableBaseCommand):
 
     def handle(self, *args, **options):
         logging.info('Health monitor daemon started.')
-        last_run_date = None
         aggregate_refresh_thread = None
+        strict_report_thread = None
+        last_strict_check_at = 0
 
         while True:
             try:
                 update_heartbeat(HEARTBEAT_SERVICE)
                 now = timezone.now()
+                alert_if_strict_health_report_is_stuck(now)
 
                 if aggregate_refresh_thread is None or not aggregate_refresh_thread.is_alive():
                     aggregate_refresh_thread = threading.Thread(
@@ -54,17 +59,18 @@ class Command(LoggableBaseCommand):
                     )
                     aggregate_refresh_thread.start()
 
-                if now.hour == 15 and now.date() != last_run_date:
-                    logging.info(
-                        f'[{now.strftime("%Y-%m-%d %H:%M:%S")}] Triggering health report...'
-                    )
-                    threading.Thread(
-                        target=call_command,
-                        args=('sendhealthreport',),
-                        kwargs={'mode': 'strict'},
+                if (
+                    (strict_report_thread is None or not strict_report_thread.is_alive())
+                    and time.monotonic() - last_strict_check_at >= 300
+                ):
+                    last_strict_check_at = time.monotonic()
+                    strict_report_thread = threading.Thread(
+                        target=run_strict_health_report_if_due,
+                        kwargs={'source': 'health-monitor'},
                         daemon=True,
-                    ).start()
-                    last_run_date = now.date()
+                        name='daily-strict-health-report',
+                    )
+                    strict_report_thread.start()
 
             except Exception as e:
                 logging.error(f'Error in health daemon loop: {e}', exc_info=True)

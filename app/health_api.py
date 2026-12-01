@@ -35,6 +35,9 @@ def _collect_fast_health_report():
             'checked_at',
             'duration_seconds',
             'metrics',
+            'errors_24h_count',
+            'site_activity_24h',
+            'user_counts',
             'service_checks',
             'last_actions',
         )

@@ -13,6 +13,8 @@ from django.dispatch import Signal, receiver
 from django.utils import timezone
 
 from app.models import (
+    HealthUserPopulationAggregate,
+    HealthWebAppUser,
     Person,
     TaskRun,
     UserRating,
@@ -20,6 +22,7 @@ from app.models import (
     ViewUser,
     ViewUserGroup,
 )
+from app.services.health_user_population import adjust_bot_user_population
 from app.services.metrics import invalidate_duplicate_photo_urls_cache
 from app.services.stats_calculator import mark_user_stats_aggregates_dirty
 from app.telegram_bot import TelegramSender
@@ -67,6 +70,53 @@ def delete_view_user_message(sender, instance, **kwargs):
                 )
         except Exception:
             pass
+
+@receiver(pre_save, sender=ViewUser)
+def remember_health_user_population_before_save(sender, instance, **kwargs):
+    instance._health_population_previous = (
+        ViewUser.objects.filter(pk=instance.pk)
+        .values('telegram_id', 'is_bot_active')
+        .first()
+        if instance.pk
+        else None
+    )
+
+
+@receiver(post_save, sender=ViewUser)
+def maintain_health_bot_user_population(sender, instance, **kwargs):
+    previous = getattr(instance, '_health_population_previous', None)
+    was_bot_user = bool(previous and previous['telegram_id'] is not None)
+    is_bot_user = instance.telegram_id is not None
+    was_active = was_bot_user and previous['is_bot_active']
+    is_active = is_bot_user and instance.is_bot_active
+    adjust_bot_user_population(
+        total_delta=int(is_bot_user) - int(was_bot_user),
+        active_delta=int(is_active) - int(was_active),
+    )
+
+
+@receiver(pre_delete, sender=ViewUser)
+def remember_health_user_population_before_delete(sender, instance, **kwargs):
+    instance._health_population_was_bot_user = instance.telegram_id is not None
+    instance._health_population_was_active = (
+        instance.telegram_id is not None and instance.is_bot_active
+    )
+    instance._health_population_was_webapp_user = HealthWebAppUser.objects.filter(
+        user_id=instance.pk
+    ).exists()
+
+
+@receiver(post_delete, sender=ViewUser)
+def maintain_health_user_population_after_delete(sender, instance, **kwargs):
+    total_delta = -int(getattr(instance, '_health_population_was_bot_user', False))
+    active_delta = -int(getattr(instance, '_health_population_was_active', False))
+    adjust_bot_user_population(total_delta=total_delta, active_delta=active_delta)
+    if getattr(instance, '_health_population_was_webapp_user', False):
+        HealthUserPopulationAggregate.objects.filter(pk=1).update(
+            webapp_users_total=F('webapp_users_total') - 1,
+            updated_at=timezone.now(),
+        )
+
 
 
 @receiver(view_history_created)

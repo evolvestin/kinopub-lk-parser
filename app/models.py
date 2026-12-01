@@ -914,6 +914,26 @@ class WebAppAnalyticsEvent(models.Model):
         ordering = ['-created_at']
 
 
+class HealthUserPopulationAggregate(models.Model):
+    """Constant-size user counters used by fast and strict health reports."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    bot_users_total = models.PositiveBigIntegerField(default=0)
+    bot_users_active = models.PositiveBigIntegerField(default=0)
+    webapp_users_total = models.PositiveBigIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class HealthWebAppUser(models.Model):
+    """One row per user who has generated at least one WebApp analytics event."""
+
+    user = models.OneToOneField(
+        'app.ViewUser', on_delete=models.CASCADE, primary_key=True,
+        related_name='health_webapp_user',
+    )
+    first_seen_at = models.DateTimeField(auto_now_add=True)
+
+
 class SharedStat(BaseModel):
     id = models.CharField(max_length=50, primary_key=True, default=uuid.uuid4)
     data = models.JSONField()

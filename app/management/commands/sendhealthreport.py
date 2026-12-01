@@ -8,12 +8,14 @@ from datetime import datetime, timedelta
 
 import requests
 from django.conf import settings
+from django.core.management.base import CommandError
 from django.db import connection
 from django.utils import timezone
 from redis import Redis
 
 from app.management.base import LoggableBaseCommand
 from app.models import (
+    HealthUserPopulationAggregate,
     LogEntry,
     Person,
     PublicVisit,
@@ -105,7 +107,7 @@ def _send_telegram_report(bot_token: str, chat_id: str, message_text: str) -> bo
                 json={'chat_id': chat_id, 'text': message_text, 'parse_mode': 'HTML'},
                 timeout=15,
             )
-            if response.status_code == 200:
+            if response.status_code == 200 and response.json().get('ok') is True:
                 return True
 
             if response.status_code == 400 and 'parse' in response.text.lower():
@@ -115,7 +117,7 @@ def _send_telegram_report(bot_token: str, chat_id: str, message_text: str) -> bo
                     json={'chat_id': chat_id, 'text': plain_text},
                     timeout=15,
                 )
-                if fallback_resp.status_code == 200:
+                if fallback_resp.status_code == 200 and fallback_resp.json().get('ok') is True:
                     return True
 
             logger.warning(
@@ -149,8 +151,7 @@ class Command(LoggableBaseCommand):
         chat_id = settings.DEV_CHANNEL_ID
 
         if mode == 'strict' and (not bot_token or not chat_id):
-            logging.error('BOT_TOKEN or DEV_CHANNEL_ID is not configured.')
-            return
+            raise CommandError('BOT_TOKEN or DEV_CHANNEL_ID is not configured.')
 
         now = timezone.now()
         is_critical = False
@@ -159,6 +160,9 @@ class Command(LoggableBaseCommand):
         fast_metric_values = {}
         fast_metric_errors = []
         last_actions = {}
+        errors_24h_count = None
+        site_activity_24h = None
+        user_counts = None
 
         def _get_latest_dt(qs, field):
             try:
@@ -255,10 +259,12 @@ class Command(LoggableBaseCommand):
             err_24 = LogEntry.objects.filter(
                 created_at__gte=now - timedelta(days=1), level__in=['ERROR', 'CRITICAL']
             ).count()
+            errors_24h_count = err_24
             if err_24 > 0:
                 has_warnings = True
                 metrics_lines.append(f'• Ошибки (24ч): <b>{err_24}</b>')
         except Exception as e:
+            has_warnings = True
             metrics_lines.append(f'⚠️ Ошибка подсчета ошибок: {html_secure(e)}')
 
         strict_data_checks = [
@@ -298,32 +304,56 @@ class Command(LoggableBaseCommand):
                 has_warnings = True
                 data_checks = []
 
-        with metrics_statement_timeout():
-            for label, func, sum_key in data_checks:
-                started_at = time.monotonic()
-                total = None
-                try:
-                    total = sum(item.get(sum_key, 0) for item in func())
-                    if mode == 'fast':
-                        fast_metric_values[label] = total
-                    if total > 0:
-                        metrics_lines.append(f'• {html_secure(label)}: <b>{total}</b>')
+        try:
+            with metrics_statement_timeout():
+                for label, func, sum_key in data_checks:
+                    started_at = time.monotonic()
+                    total = None
+                    try:
+                        total = sum(item.get(sum_key, 0) for item in func())
+                        if mode == 'fast':
+                            fast_metric_values[label] = total
+                        if total > 0:
+                            metrics_lines.append(f'• {html_secure(label)}: <b>{total}</b>')
+                            has_warnings = True
+                    except Exception as e:
                         has_warnings = True
-                except Exception as e:
-                    if mode == 'fast':
-                        fast_metric_errors.append(f'{label}: {e}')
-                    metrics_lines.append(
-                        f'⚠️ Ошибка метрики {html_secure(label)}: {html_secure(e)}'
-                    )
-                finally:
-                    log_metric_time = logger.info if mode == 'strict' else logger.debug
-                    log_metric_time(
-                        'Health metric mode=%s name=%s seconds=%.3f value=%s',
-                        mode,
-                        label,
-                        time.monotonic() - started_at,
-                        total,
-                    )
+                        if mode == 'fast':
+                            fast_metric_errors.append(f'{label}: {e}')
+                        metrics_lines.append(
+                            f'⚠️ Ошибка метрики {html_secure(label)}: {html_secure(e)}'
+                        )
+                    finally:
+                        log_metric_time = logger.info if mode == 'strict' else logger.debug
+                        log_metric_time(
+                            'Health metric mode=%s name=%s seconds=%.3f value=%s',
+                            mode,
+                            label,
+                            time.monotonic() - started_at,
+                            total,
+                        )
+        except Exception:
+            logger.exception('Could not execute the health metric query group.')
+            has_warnings = True
+            metrics_lines.append('⚠️ Метрики базы данных недоступны')
+
+        try:
+            population = HealthUserPopulationAggregate.objects.filter(pk=1).values(
+                'bot_users_total', 'bot_users_active', 'webapp_users_total'
+            ).first()
+            if population is None:
+                raise RuntimeError('User population aggregate is not initialized.')
+            user_counts = {
+                'telegram_bot': {
+                    'total': population['bot_users_total'],
+                    'active': population['bot_users_active'],
+                },
+                'webapp': {'total': population['webapp_users_total']},
+            }
+        except Exception:
+            logger.exception('Could not read health user population aggregate.')
+            has_warnings = True
+            metrics_lines.append('⚠️ Счётчики пользователей: недоступны')
 
         components_lines = ['\n<b>Статусы:</b>']
         service_checks = {}
@@ -594,7 +624,18 @@ class Command(LoggableBaseCommand):
 
         try:
             from django.db.models import Avg, Count, Sum
-            visits = PublicVisit.objects.filter(started_at__gte=now - timedelta(days=1)).aggregate(sessions=Count('id'), pageviews=Sum('pageviews'), duration=Avg('active_seconds'))
+            visits = PublicVisit.objects.filter(
+                started_at__gte=now - timedelta(days=1)
+            ).aggregate(
+                sessions=Count('id'),
+                pageviews=Sum('pageviews'),
+                duration=Avg('active_seconds'),
+            )
+            site_activity_24h = {
+                'sessions': visits['sessions'],
+                'pageviews': visits['pageviews'] or 0,
+                'average_active_seconds': round(visits['duration'] or 0),
+            }
             report_parts.append(f'🌐 Сайт за 24 ч: <b>{visits["sessions"]}</b> сессий, <b>{visits["pageviews"] or 0}</b> просмотров, среднее активное время <b>{round(visits["duration"] or 0)} сек.</b>')
             last_actions['Последнее посещение сайта'] = _get_latest_dt(
                 PublicVisit.objects.all(), 'started_at'
@@ -604,9 +645,17 @@ class Command(LoggableBaseCommand):
                     'Последнее посещение сайта'
                 ].isoformat()
         except Exception:
+            has_warnings = True
             logger.exception('Could not collect public site visits')
             report_parts.append('⚠️ Посещаемость сайта: недоступна')
             last_actions['Последнее посещение сайта'] = None
+        if user_counts is not None:
+            report_parts.append(
+                '👥 Пользователи: бот '
+                f'{user_counts["telegram_bot"]["active"]} активных из '
+                f'{user_counts["telegram_bot"]["total"]}, WebApp '
+                f'{user_counts["webapp"]["total"]} с аналитическими событиями'
+            )
         report_parts.extend(components_lines)
         message_text = '\n'.join(report_parts)
 
@@ -620,6 +669,9 @@ class Command(LoggableBaseCommand):
                         'checked_at': timezone.localtime(now).isoformat(),
                         'duration_seconds': round(time.monotonic() - command_started, 3),
                         'metrics': fast_metric_values,
+                        'errors_24h_count': errors_24h_count,
+                        'site_activity_24h': site_activity_24h,
+                        'user_counts': user_counts,
                         'metric_errors': fast_metric_errors,
                         'service_checks': service_checks,
                         'last_actions': last_actions,
@@ -634,4 +686,4 @@ class Command(LoggableBaseCommand):
         if success:
             logging.info('Health report sent successfully.')
         else:
-            logging.error('Failed to send health report after retries.')
+            raise CommandError('Failed to send health report after retries.')

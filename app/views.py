@@ -102,6 +102,7 @@ from app.services.stats_calculator import (
     load_user_stats_aggregate_periods,
 )
 from app.services.show_identity import normalize_show_type
+from app.services.health_user_population import record_webapp_user
 from app.services.telegram_auth import validate_telegram_init_data
 from app.tasks import send_view_confirmation_task
 from app.telegram_bot import TelegramSender
@@ -1400,6 +1401,7 @@ def webapp_analytics(request):
         ))
     if rows:
         WebAppAnalyticsEvent.objects.bulk_create(rows)
+        record_webapp_user(user)
     return JsonResponse({'stored': len(rows)})
 
 
