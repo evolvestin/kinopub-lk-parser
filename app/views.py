@@ -102,7 +102,10 @@ from app.services.stats_calculator import (
     load_user_stats_aggregate_periods,
 )
 from app.services.show_identity import normalize_show_type
-from app.services.health_user_population import record_webapp_user
+from app.services.health_user_population import (
+    record_telegram_bot_activity,
+    record_webapp_user,
+)
 from app.services.telegram_auth import validate_telegram_init_data
 from app.tasks import send_view_confirmation_task
 from app.telegram_bot import TelegramSender
@@ -554,6 +557,7 @@ def register_bot_user(request):
         view_user.save()
 
     sync_user_permissions(django_user, view_user.role)
+    record_telegram_bot_activity(view_user)
 
     try:
         if created or not view_user.role_message_id:

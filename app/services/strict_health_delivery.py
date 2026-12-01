@@ -91,7 +91,7 @@ def run_strict_health_report_if_due(*, now=None, source='health-monitor', force=
     now = now or timezone.now()
     report_date = now.date().isoformat()
     state = _read_state()
-    if state.get('last_success_date') == report_date:
+    if state.get('last_success_date') == report_date and not force:
         return 'already_sent'
     if not force and now.hour < STRICT_HEALTH_REPORT_HOUR_UTC:
         yesterday = (now.date() - timedelta(days=1)).isoformat()
@@ -135,7 +135,7 @@ def run_strict_health_report_if_due(*, now=None, source='health-monitor', force=
 
     try:
         state = _read_state()
-        if state.get('last_success_date') == report_date:
+        if state.get('last_success_date') == report_date and not force:
             return 'already_sent'
         state.update(
             {

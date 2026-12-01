@@ -41,9 +41,18 @@ monitor outside this host is required.
 Telegram ID. `user_counts.telegram_bot.active` counts accounts whose
 `is_bot_active` flag is enabled; it means the bot can send to that account, not
 that the person was active today. `user_counts.webapp.total` counts unique
-users who have generated at least one WebApp analytics event. These values are
-stored in a small aggregate row and updated when users or WebApp events change;
-the health endpoint reads the aggregate instead of counting source rows.
+users who have generated at least one WebApp analytics event.
+
+`user_counts.telegram_bot.active_24h` and `user_counts.webapp.active_24h` count
+unique users with activity in the rolling 24-hour window. The bot count is
+updated by the existing incoming-update registration request, and the WebApp
+count is updated when analytics events are stored. Per-user activity rows and
+the population aggregate are updated incrementally; the health monitor expires
+stale activity rows every five minutes, and a report performs an indexed expiry
+pass before reading the aggregate.
+
+All these values are stored in aggregates. The fast and strict reports read
+aggregate rows instead of counting source events at report time.
 
 The fast JSON response also includes `errors_24h_count` and
 `site_activity_24h` (`sessions`, `pageviews`, and `average_active_seconds`).

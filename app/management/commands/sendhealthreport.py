@@ -338,8 +338,15 @@ class Command(LoggableBaseCommand):
             metrics_lines.append('⚠️ Метрики базы данных недоступны')
 
         try:
+            from app.services.health_user_population import expire_inactive_health_users
+
+            expire_inactive_health_users(now=now)
             population = HealthUserPopulationAggregate.objects.filter(pk=1).values(
-                'bot_users_total', 'bot_users_active', 'webapp_users_total'
+                'bot_users_total',
+                'bot_users_active',
+                'webapp_users_total',
+                'bot_users_active_24h',
+                'webapp_users_active_24h',
             ).first()
             if population is None:
                 raise RuntimeError('User population aggregate is not initialized.')
@@ -347,8 +354,12 @@ class Command(LoggableBaseCommand):
                 'telegram_bot': {
                     'total': population['bot_users_total'],
                     'active': population['bot_users_active'],
+                    'active_24h': population['bot_users_active_24h'],
                 },
-                'webapp': {'total': population['webapp_users_total']},
+                'webapp': {
+                    'total': population['webapp_users_total'],
+                    'active_24h': population['webapp_users_active_24h'],
+                },
             }
         except Exception:
             logger.exception('Could not read health user population aggregate.')
@@ -655,6 +666,11 @@ class Command(LoggableBaseCommand):
                 f'{user_counts["telegram_bot"]["active"]} активных из '
                 f'{user_counts["telegram_bot"]["total"]}, WebApp '
                 f'{user_counts["webapp"]["total"]} с аналитическими событиями'
+            )
+            report_parts.append(
+                '👥 Активные пользователи за 24 ч: бот '
+                f'{user_counts["telegram_bot"]["active_24h"]}, WebApp '
+                f'{user_counts["webapp"]["active_24h"]}'
             )
         report_parts.extend(components_lines)
         message_text = '\n'.join(report_parts)

@@ -10,6 +10,7 @@ from app.services.strict_health_delivery import (
     alert_if_strict_health_report_is_stuck,
     run_strict_health_report_if_due,
 )
+from app.services.health_user_population import expire_inactive_health_users
 from app.utils import update_heartbeat
 
 logger = logging.getLogger(__name__)
@@ -36,14 +37,26 @@ def _refresh_health_metric_aggregates():
         close_old_connections()
 
 
+def _expire_health_user_activity():
+    close_old_connections()
+    try:
+        expire_inactive_health_users()
+    except Exception:
+        logger.exception('Could not expire inactive health user activity.')
+    finally:
+        close_old_connections()
+
+
 class Command(LoggableBaseCommand):
     help = 'Runs a lightweight background loop to send health reports at a specific time.'
 
     def handle(self, *args, **options):
         logging.info('Health monitor daemon started.')
         aggregate_refresh_thread = None
+        activity_expiry_thread = None
         strict_report_thread = None
         last_strict_check_at = 0
+        last_activity_expiry_at = 0
 
         while True:
             try:
@@ -58,6 +71,18 @@ class Command(LoggableBaseCommand):
                         name='health-metric-aggregate-refresh',
                     )
                     aggregate_refresh_thread.start()
+
+                if (
+                    (activity_expiry_thread is None or not activity_expiry_thread.is_alive())
+                    and time.monotonic() - last_activity_expiry_at >= 300
+                ):
+                    last_activity_expiry_at = time.monotonic()
+                    activity_expiry_thread = threading.Thread(
+                        target=_expire_health_user_activity,
+                        daemon=True,
+                        name='health-user-activity-expiry',
+                    )
+                    activity_expiry_thread.start()
 
                 if (
                     (strict_report_thread is None or not strict_report_thread.is_alive())

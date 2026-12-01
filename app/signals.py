@@ -13,6 +13,7 @@ from django.dispatch import Signal, receiver
 from django.utils import timezone
 
 from app.models import (
+    HealthUserActivity,
     HealthUserPopulationAggregate,
     HealthWebAppUser,
     Person,
@@ -104,6 +105,10 @@ def remember_health_user_population_before_delete(sender, instance, **kwargs):
     instance._health_population_was_webapp_user = HealthWebAppUser.objects.filter(
         user_id=instance.pk
     ).exists()
+    instance._health_population_active_sources = list(
+        HealthUserActivity.objects.filter(user_id=instance.pk, active_24h=True)
+        .values_list('source', flat=True)
+    )
 
 
 @receiver(post_delete, sender=ViewUser)
@@ -116,7 +121,15 @@ def maintain_health_user_population_after_delete(sender, instance, **kwargs):
             webapp_users_total=F('webapp_users_total') - 1,
             updated_at=timezone.now(),
         )
-
+    for source in getattr(instance, '_health_population_active_sources', []):
+        counter = {
+            HealthUserActivity.SOURCE_TELEGRAM_BOT: 'bot_users_active_24h',
+            HealthUserActivity.SOURCE_WEBAPP: 'webapp_users_active_24h',
+        }.get(source)
+        if counter:
+            HealthUserPopulationAggregate.objects.filter(pk=1).update(
+                **{counter: F(counter) - 1, 'updated_at': timezone.now()}
+            )
 
 
 @receiver(view_history_created)

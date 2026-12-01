@@ -921,6 +921,8 @@ class HealthUserPopulationAggregate(models.Model):
     bot_users_total = models.PositiveBigIntegerField(default=0)
     bot_users_active = models.PositiveBigIntegerField(default=0)
     webapp_users_total = models.PositiveBigIntegerField(default=0)
+    bot_users_active_24h = models.PositiveBigIntegerField(default=0)
+    webapp_users_active_24h = models.PositiveBigIntegerField(default=0)
     updated_at = models.DateTimeField(auto_now=True)
 
 
@@ -932,6 +934,33 @@ class HealthWebAppUser(models.Model):
         related_name='health_webapp_user',
     )
     first_seen_at = models.DateTimeField(auto_now_add=True)
+
+
+class HealthUserActivity(models.Model):
+    SOURCE_TELEGRAM_BOT = 'telegram_bot'
+    SOURCE_WEBAPP = 'webapp'
+    SOURCE_CHOICES = [
+        (SOURCE_TELEGRAM_BOT, 'Telegram bot'),
+        (SOURCE_WEBAPP, 'WebApp'),
+    ]
+
+    user = models.ForeignKey('app.ViewUser', on_delete=models.CASCADE)
+    source = models.CharField(max_length=16, choices=SOURCE_CHOICES)
+    last_seen_at = models.DateTimeField()
+    active_24h = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'source'], name='uniq_health_user_activity_source'
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=['source', 'active_24h', 'last_seen_at'],
+                name='health_user_active_seen_idx',
+            ),
+        ]
 
 
 class SharedStat(BaseModel):
