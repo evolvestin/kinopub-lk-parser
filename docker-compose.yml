@@ -61,7 +61,9 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "${WEB_PORT:-8012}:8000"
+      # Keep Gunicorn off public interfaces. PROD sets WEB_BIND_IP to the
+      # AssetHub ingress network gateway and points its existing NPM route there.
+      - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-8012}:8000"
     volumes:
       - .:/app:delegated
       - /app/frontend_webapp/dist # Сохраняем билд фронта внутри контейнера
@@ -83,7 +85,7 @@ services:
       # Keep the liveness probe independent from admin rendering, sessions,
       # and database work.  /admin/login/ can exceed the health timeout while
       # the ASGI process itself is healthy, which blocks dependent services.
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/robots.txt > /dev/null"]
+      test: ["CMD-SHELL", "curl --connect-timeout 2 --max-time 5 -fsS http://localhost:8000/robots.txt > /dev/null"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -266,7 +268,7 @@ services:
       retries: 3
     networks:
       - kinopub-net
-    
+
   frontend:
     build:
       context: .
