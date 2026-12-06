@@ -35,19 +35,8 @@ class Command(LoggableBaseCommand):
         genre_rows = Show.genres.through.objects.filter(show_id=OuterRef('pk'))
         country_rows = Show.countries.through.objects.filter(show_id=OuterRef('pk'))
         crew_rows = ShowCrew.objects.filter(show_id=OuterRef('pk'))
-        candidates = list(
+        candidate_queryset = (
             Show.objects.filter(tmdb_enrichment_checked_at__isnull=True)
-            .filter(
-                Q(tmdb_id__isnull=False)
-                | (
-                    Q(
-                        tmdb_id__isnull=True,
-                        imdb_id__isnull=False,
-                        kinopub_id__isnull=True,
-                    )
-                    & ~Q(imdb_id='')
-                )
-            )
             .annotate(
                 has_genres=Exists(genre_rows),
                 has_countries=Exists(country_rows),
@@ -61,9 +50,30 @@ class Command(LoggableBaseCommand):
                 | Q(has_countries=False)
                 | Q(has_crew=False)
             )
-            .order_by('updated_at', 'id')
-            .values_list('id', 'tmdb_id', 'imdb_id', 'type')[:limit]
         )
+        candidate_fields = ('updated_at', 'id', 'tmdb_id', 'imdb_id', 'type')
+        tmdb_candidates = list(
+            candidate_queryset.filter(tmdb_id__isnull=False)
+            .order_by('updated_at', 'id')
+            .values_list(*candidate_fields)[:limit]
+        )
+        imdb_candidates = list(
+            candidate_queryset.filter(
+                tmdb_id__isnull=True,
+                imdb_id__isnull=False,
+                kinopub_id__isnull=True,
+            )
+            .exclude(imdb_id='')
+            .order_by('updated_at', 'id')
+            .values_list(*candidate_fields)[:limit]
+        )
+        candidates = [
+            (show_id, tmdb_id, imdb_id, show_type)
+            for _, show_id, tmdb_id, imdb_id, show_type in sorted(
+                tmdb_candidates + imdb_candidates,
+                key=lambda row: (row[0], row[1]),
+            )[:limit]
+        ]
 
         if not candidates:
             logging.info('No shows found requiring TMDB enrichment.')

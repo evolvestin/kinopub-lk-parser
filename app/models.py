@@ -616,6 +616,15 @@ class Show(BaseModel):
                 & Q(tmdb_enrichment_checked_at__isnull=True),
             ),
             models.Index(
+                fields=['updated_at', 'id'],
+                include=['imdb_id', 'type'],
+                name='idx_show_imdb_enrich_q',
+                condition=Q(tmdb_id__isnull=True)
+                & Q(imdb_id__isnull=False)
+                & Q(kinopub_id__isnull=True)
+                & Q(tmdb_enrichment_checked_at__isnull=True),
+            ),
+            models.Index(
                 fields=['type', 'id'],
                 name='idx_show_kp_missing_plot',
                 condition=Q(kinopub_id__isnull=False) & (Q(plot__isnull=True) | Q(plot='')),
