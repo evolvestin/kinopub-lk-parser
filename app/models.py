@@ -5,8 +5,8 @@ from django.contrib.auth.models import User
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models
-from django.db.models import JSONField, Q
-from django.db.models.functions import Trim, Upper
+from django.db.models import Func, JSONField, Q, Value
+from django.db.models.functions import Lower, Replace, Trim, Upper
 
 from app.utils import format_user_for_rating, get_proxied_image_url, normalize_country_name
 from shared.constants import (
@@ -236,6 +236,48 @@ class Person(BaseModel):
             GinIndex(
                 OpClass(Upper('en_name'), name='gin_trgm_ops'),
                 name='idx_person_en_name_upper_trgm',
+            ),
+            models.Index(
+                Func(
+                    Replace(
+                        Replace(
+                            Replace(
+                                Replace(Lower(Trim('name')), Value('ё'), Value('е')),
+                                Value('Ё'),
+                                Value('Е'),
+                            ),
+                            Value('э'),
+                            Value('е'),
+                        ),
+                        Value('Э'),
+                        Value('Е'),
+                    ),
+                    Value(r'\s+'),
+                    Value(' '),
+                    Value('g'),
+                    function='REGEXP_REPLACE',
+                ),
+                Func(
+                    Replace(
+                        Replace(
+                            Replace(
+                                Replace(Lower(Trim('en_name')), Value('ё'), Value('е')),
+                                Value('Ё'),
+                                Value('Е'),
+                            ),
+                            Value('э'),
+                            Value('е'),
+                        ),
+                        Value('Э'),
+                        Value('Е'),
+                    ),
+                    Value(r'\s+'),
+                    Value(' '),
+                    Value('g'),
+                    function='REGEXP_REPLACE',
+                ),
+                name='idx_person_tmdb_norm_names',
+                condition=Q(master_person__isnull=True) & Q(tmdb_id__isnull=True),
             ),
         ]
 
