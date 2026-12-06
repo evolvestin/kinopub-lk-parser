@@ -385,6 +385,49 @@ class ShowMergeTests(TestCase):
         self.assertEqual(Show.objects.get(id=canonical.id).tmdb_id, 125988)
 
     @patch('app.services.tmdb_client.TMDBClient')
+    def test_imdb_only_tmdb_lookup_merges_into_existing_tmdb_identity(self, client_class):
+        canonical = Show.objects.create(
+            tmdb_id=386816,
+            title='Пастух и царь',
+            original_title='Пастух и царь',
+            type='Movie',
+            plot='Existing plot',
+        )
+        duplicate = Show.objects.create(
+            imdb_id='tt0025634',
+            title='Pastukh i tsar',
+            original_title='Pastukh i tsar',
+            type='Movie',
+        )
+        client = client_class.return_value
+        client.find_by_imdb_id.return_value = ({'id': 386816}, 'movie')
+        client.get_details.return_value = {
+            'external_ids': {'imdb_id': 'tt0025634'},
+            'title': 'Пастух и царь',
+            'original_title': 'Пастух и царь',
+            'release_date': '1935-01-01',
+            'overview': 'Updated plot',
+            'poster_path': '/pastukh.jpg',
+            'genres': [],
+            'production_countries': [],
+            'credits': {'cast': [], 'crew': []},
+        }
+
+        merged = sync_show_from_tmdb(
+            show_id=duplicate.id,
+            imdb_id='tt0025634',
+            media_type='movie',
+        )
+
+        self.assertEqual(merged.id, canonical.id)
+        self.assertFalse(Show.objects.filter(id=duplicate.id).exists())
+        merged.refresh_from_db()
+        self.assertEqual(merged.tmdb_id, 386816)
+        self.assertEqual(merged.imdb_id, 'tt0025634')
+        self.assertEqual(merged.plot, 'Updated plot')
+        self.assertEqual(merged.tmdb_poster_path, '/pastukh.jpg')
+
+    @patch('app.services.tmdb_client.TMDBClient')
     def test_tmdb_sync_resolves_conflicting_tmdb_ids_when_imdb_matches(self, client_class):
         canonical = Show.objects.create(
             kinopub_id=1004,

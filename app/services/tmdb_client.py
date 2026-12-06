@@ -283,6 +283,46 @@ def sync_show_from_tmdb(
             show = content_match
             target_tmdb_id = show.tmdb_id or target_tmdb_id
 
+    tmdb_match = (
+        Show.objects.filter(tmdb_id=target_tmdb_id).first() if target_tmdb_id else None
+    )
+    if tmdb_match and not show:
+        show = tmdb_match
+    elif tmdb_match and show and tmdb_match.id != show.id:
+        imdb_ids = {value for value in (tmdb_match.imdb_id, show.imdb_id) if value}
+        imdb_identity_is_confirmed = (
+            len(imdb_ids) <= 1 or (found_imdb_id and found_imdb_id in imdb_ids)
+        )
+        if imdb_identity_is_confirmed:
+            if show.kinopub_id and not tmdb_match.kinopub_id:
+                canonical_id, duplicate_id = show.id, tmdb_match.id
+            else:
+                canonical_id, duplicate_id = tmdb_match.id, show.id
+            canonical_show = Show.objects.get(pk=canonical_id)
+            duplicate_show = Show.objects.get(pk=duplicate_id)
+            has_tmdb_conflict = (
+                canonical_show.tmdb_id not in (None, '')
+                and duplicate_show.tmdb_id not in (None, '')
+                and canonical_show.tmdb_id != duplicate_show.tmdb_id
+            )
+            merge_show_records(
+                canonical_id,
+                duplicate_id,
+                allow_tmdb_conflict=has_tmdb_conflict,
+                preferred_imdb_id=found_imdb_id,
+            )
+            show = Show.objects.get(pk=canonical_id)
+            target_tmdb_id = show.tmdb_id or target_tmdb_id
+        else:
+            logger.warning(
+                'TMDB ID %s already belongs to show_id=%s with a conflicting IMDb ID; '
+                'enriching show_id=%s without assigning that TMDB ID.',
+                target_tmdb_id,
+                tmdb_match.id,
+                show.id,
+            )
+            target_tmdb_id = show.tmdb_id
+
     if not show:
         show = Show()
 
