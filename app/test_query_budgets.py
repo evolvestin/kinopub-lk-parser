@@ -1,16 +1,22 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.db import connection
 from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from app.models import Country, Genre, Show, UserRating, ViewHistory, ViewUser, ViewUserGroup
 from app.services.metrics import calculate_missing_country_meta_metric, get_missing_country_meta_list
 from app.services.stats_calculator import generate_group_stats
-from app.views import _serialize_show_details, bot_search_shows, webapp_search
+from app.views import (
+    _serialize_show_details,
+    bot_search_shows,
+    webapp_get_show_full,
+    webapp_search,
+)
 
 
 class QueryBudgetTests(TestCase):
@@ -114,6 +120,28 @@ class QueryBudgetTests(TestCase):
             one_history_queries,
             three_history_queries,
             'serializing more history rows must not add relation queries per row',
+        )
+
+    def test_webapp_details_expose_source_specific_rating_timestamps(self):
+        kp_updated_at = timezone.now() - timedelta(days=2)
+        imdb_updated_at = timezone.now() - timedelta(hours=1)
+        self.show.poiskkino_updated_at = kp_updated_at
+        self.show.imdb_rating_updated_at = imdb_updated_at
+        self.show.save(update_fields=['poiskkino_updated_at', 'imdb_rating_updated_at'])
+
+        show = Show.objects.prefetch_related('genres', 'countries', 'ratings__user').get(
+            pk=self.show.pk
+        )
+        request = RequestFactory().get(f'/api/shows/{self.show.id}/')
+        with patch('app.views.get_webapp_user', return_value=self.user):
+            response = webapp_get_show_full(request, self.show.id)
+        data = json.loads(response.content)
+
+        self.assertEqual(
+            data['poiskkino_updated_at'], kp_updated_at.strftime('%Y-%m-%d %H:%M:%S')
+        )
+        self.assertEqual(
+            data['imdb_rating_updated_at'], imdb_updated_at.strftime('%Y-%m-%d %H:%M:%S')
         )
 
     def test_country_metadata_metrics_do_not_query_once_per_alias(self):

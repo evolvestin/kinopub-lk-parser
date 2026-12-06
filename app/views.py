@@ -2052,6 +2052,12 @@ def webapp_get_show_full(request, show_id):
             'imdb_rating': show.imdb_rating,
             'imdb_votes': show.imdb_votes,
             'imdb_url': show.imdb_url,
+            'poiskkino_updated_at': show.poiskkino_updated_at.strftime('%Y-%m-%d %H:%M:%S')
+            if show.poiskkino_updated_at
+            else None,
+            'imdb_rating_updated_at': show.imdb_rating_updated_at.strftime('%Y-%m-%d %H:%M:%S')
+            if show.imdb_rating_updated_at
+            else None,
             'internal_rating': internal_rating,
             'user_ratings': user_ratings,
             'total_duration': total_duration,

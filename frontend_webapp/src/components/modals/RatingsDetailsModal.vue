@@ -255,10 +255,10 @@ const showFullVoters = computed({
 
 const lastUpdatedDate = computed(() => {
   if (!showData.value) return null
-  if (showData.value.ext_rating?.updated_at) {
-    return showData.value.ext_rating.updated_at
-  }
-  return showData.value.updated_at || null
+  if (ratingType.value === 'imdb') return showData.value.imdb_rating_updated_at || null
+  if (ratingType.value === 'kp') return showData.value.poiskkino_updated_at || null
+  if (ratingType.value === 'lr') return showData.value.updated_at || null
+  return null
 })
 
 const isSeries = computed(() => {

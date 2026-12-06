@@ -15,7 +15,10 @@ logger = logging.getLogger(__name__)
 
 
 class Command(LoggableBaseCommand):
-    help = 'Enriches bare TMDB shows with metadata, genres, countries, and crew.'
+    help = (
+        'Enriches bare TMDB and IMDb-only shows with metadata, genres, countries, '
+        'and crew.'
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -33,9 +36,17 @@ class Command(LoggableBaseCommand):
         country_rows = Show.countries.through.objects.filter(show_id=OuterRef('pk'))
         crew_rows = ShowCrew.objects.filter(show_id=OuterRef('pk'))
         candidates = list(
-            Show.objects.filter(
-                tmdb_id__isnull=False,
-                tmdb_enrichment_checked_at__isnull=True,
+            Show.objects.filter(tmdb_enrichment_checked_at__isnull=True)
+            .filter(
+                Q(tmdb_id__isnull=False)
+                | (
+                    Q(
+                        tmdb_id__isnull=True,
+                        imdb_id__isnull=False,
+                        kinopub_id__isnull=True,
+                    )
+                    & ~Q(imdb_id='')
+                )
             )
             .annotate(
                 has_genres=Exists(genre_rows),
@@ -51,7 +62,7 @@ class Command(LoggableBaseCommand):
                 | Q(has_crew=False)
             )
             .order_by('updated_at', 'id')
-            .values_list('id', 'tmdb_id', 'type')[:limit]
+            .values_list('id', 'tmdb_id', 'imdb_id', 'type')[:limit]
         )
 
         if not candidates:
@@ -61,11 +72,17 @@ class Command(LoggableBaseCommand):
         processed_count = 0
         success_count = 0
         no_data_count = 0
+        imdb_only_count = sum(tmdb_id is None for _, tmdb_id, _, _ in candidates)
+        logging.info(
+            'Selected %s TMDB enrichment candidates, including %s IMDb-only shows.',
+            len(candidates),
+            imdb_only_count,
+        )
         consecutive_errors = 0
         error_threshold = 10
 
         try:
-            for show_id, tmdb_id, show_type in candidates:
+            for show_id, tmdb_id, imdb_id, show_type in candidates:
                 try:
                     media_type = (
                         'tv'
@@ -73,7 +90,10 @@ class Command(LoggableBaseCommand):
                         else 'movie'
                     )
                     updated_show = sync_show_from_tmdb(
-                        show_id=show_id, tmdb_id=tmdb_id, media_type=media_type
+                        show_id=show_id,
+                        tmdb_id=tmdb_id,
+                        imdb_id=imdb_id,
+                        media_type=media_type,
                     )
 
                     if updated_show:
