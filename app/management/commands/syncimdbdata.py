@@ -194,12 +194,16 @@ class Command(LoggableBaseCommand):
         rows = (
             Show.objects.filter(imdb_url__isnull=False)
             .exclude(imdb_url='')
-            .values_list('id', 'imdb_url')
+            .values_list('id', 'imdb_id', 'imdb_url')
         )
-        for show_id, imdb_url in rows.iterator(chunk_size=10000):
+        for show_id, show_imdb_id, imdb_url in rows.iterator(chunk_size=10000):
             rows_seen += 1
             imdb_id = cls._extract_imdb_id(imdb_url)
-            if imdb_id:
+            # Direct matches are already present in the IMDb ID set and are
+            # found by the indexed imdb_id lookup during ratings import. Keep
+            # only URL aliases that can actually serve as fallbacks; this
+            # avoids retaining a second copy of nearly the whole catalogue.
+            if imdb_id and imdb_id != show_imdb_id:
                 url_map[imdb_id].append(show_id)
             if rows_seen % 100000 == 0:
                 logger.info(
@@ -414,6 +418,11 @@ class Command(LoggableBaseCommand):
         if shows_with_backfilled_ids:
             Show.objects.bulk_update(shows_with_backfilled_ids, ['imdb_id'], batch_size=1000)
 
+        # A 5,000-row IMDb input batch can match several thousand Shows. Use
+        # one bounded CASE update per batch instead of splitting it into five
+        # smaller statements; Django still applies the backend's parameter
+        # limit (for example, SQLite's lower limit) internally.
+        rating_update_batch_size = min(max(len(rows), 1000), 5000)
         Show.objects.bulk_update(
             shows_to_update,
             [
@@ -421,7 +430,7 @@ class Command(LoggableBaseCommand):
                 'imdb_votes',
                 'imdb_rating_updated_at',
             ],
-            batch_size=1000,
+            batch_size=rating_update_batch_size,
         )
         if shows_with_availability_to_update:
             Show.objects.filter(
@@ -445,7 +454,9 @@ class Command(LoggableBaseCommand):
             external_rows_to_update.append(external)
         if external_rows_to_update:
             ExternalRating.objects.bulk_update(
-                external_rows_to_update, ['imdb', 'updated_at'], batch_size=1000
+                external_rows_to_update,
+                ['imdb', 'updated_at'],
+                batch_size=rating_update_batch_size,
             )
 
         return {

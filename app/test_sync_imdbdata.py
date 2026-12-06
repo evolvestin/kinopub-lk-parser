@@ -43,3 +43,28 @@ class ImdbBasicsImportTests(TestCase):
              patch.object(cmd, '_mark_stale_imdb_rating_availability', return_value=0):
             cmd.handle(types='tvSeries', add_missing=True, batch_size=100)
         self.assertIn('tt13918446', basics.call_args.args[2])
+
+
+class ImdbUrlFallbackMapTests(TestCase):
+    def test_map_keeps_only_urls_that_differ_from_direct_imdb_id(self):
+        direct_match = Show.objects.create(
+            title='Direct IMDb match',
+            imdb_id='tt1000001',
+            imdb_url='https://www.imdb.com/title/tt1000001/',
+        )
+        url_only = Show.objects.create(
+            title='IMDb URL only',
+            imdb_url='https://www.imdb.com/title/tt1000002/',
+        )
+        mismatched = Show.objects.create(
+            title='IMDb URL alias',
+            imdb_id='tt1000003',
+            imdb_url='https://www.imdb.com/title/tt1000004/',
+        )
+
+        url_map = Command._build_imdb_url_map()
+
+        self.assertNotIn('tt1000001', url_map)
+        self.assertEqual(url_map['tt1000002'], [url_only.id])
+        self.assertEqual(url_map['tt1000004'], [mismatched.id])
+        self.assertNotIn(direct_match.id, url_map.get('tt1000001', []))
