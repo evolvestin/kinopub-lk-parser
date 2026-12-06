@@ -35,30 +35,18 @@ class Command(LoggableBaseCommand):
         genre_rows = Show.genres.through.objects.filter(show_id=OuterRef('pk'))
         country_rows = Show.countries.through.objects.filter(show_id=OuterRef('pk'))
         crew_rows = ShowCrew.objects.filter(show_id=OuterRef('pk'))
-        candidate_queryset = (
-            Show.objects.filter(tmdb_enrichment_checked_at__isnull=True)
-            .annotate(
-                has_genres=Exists(genre_rows),
-                has_countries=Exists(country_rows),
-                has_crew=Exists(crew_rows),
-            )
-            .filter(
-                Q(plot__isnull=True)
-                | Q(plot='')
-                | Q(year__isnull=True)
-                | Q(has_genres=False)
-                | Q(has_countries=False)
-                | Q(has_crew=False)
-            )
+        incomplete_metadata = (
+            Q(plot__isnull=True)
+            | Q(plot='')
+            | Q(year__isnull=True)
+            | Q(has_genres=False)
+            | Q(has_countries=False)
+            | Q(has_crew=False)
         )
         candidate_fields = ('updated_at', 'id', 'tmdb_id', 'imdb_id', 'type')
-        tmdb_candidates = list(
-            candidate_queryset.filter(tmdb_id__isnull=False)
-            .order_by('updated_at', 'id')
-            .values_list(*candidate_fields)[:limit]
-        )
         imdb_candidates = list(
-            candidate_queryset.filter(
+            Show.objects.filter(
+                tmdb_enrichment_checked_at__isnull=True,
                 tmdb_id__isnull=True,
                 imdb_id__isnull=False,
                 kinopub_id__isnull=True,
@@ -67,6 +55,21 @@ class Command(LoggableBaseCommand):
             .order_by('updated_at', 'id')
             .values_list(*candidate_fields)[:limit]
         )
+        remaining_limit = max(0, limit - len(imdb_candidates))
+        tmdb_candidates = []
+        if remaining_limit:
+            tmdb_candidates = list(
+                Show.objects.filter(tmdb_enrichment_checked_at__isnull=True)
+                .filter(tmdb_id__isnull=False)
+                .annotate(
+                    has_genres=Exists(genre_rows),
+                    has_countries=Exists(country_rows),
+                    has_crew=Exists(crew_rows),
+                )
+                .filter(incomplete_metadata)
+                .order_by('updated_at', 'id')
+                .values_list(*candidate_fields)[:remaining_limit]
+            )
         candidates = [
             (show_id, tmdb_id, imdb_id, show_type)
             for _, show_id, tmdb_id, imdb_id, show_type in sorted(
