@@ -123,6 +123,9 @@ class Command(LoggableBaseCommand):
                     lookup_results = self._prefetch_imdb_lookups(
                         batch, lookup_executor, request_pacer
                     )
+                    details_results = self._prefetch_tmdb_details(
+                        batch, lookup_results, lookup_executor, request_pacer
+                    )
 
                     # Only external lookups are concurrent. Apply every catalog
                     # mutation in the existing serial order while the task holds
@@ -147,6 +150,14 @@ class Command(LoggableBaseCommand):
                                 sync_kwargs.update(
                                     imdb_lookup_result=lookup_result,
                                     imdb_lookup_performed=True,
+                                )
+                            if show_id in details_results:
+                                details_result = details_results[show_id]
+                                if isinstance(details_result, Exception):
+                                    raise details_result
+                                sync_kwargs.update(
+                                    tmdb_details=details_result,
+                                    tmdb_details_performed=True,
                                 )
                             updated_show = sync_show_from_tmdb(**sync_kwargs)
 
@@ -223,6 +234,42 @@ class Command(LoggableBaseCommand):
                 results[show_id] = exc
         return results
 
+    def _prefetch_tmdb_details(self, candidates, lookup_results, executor, request_pacer):
+        futures = {}
+        for show_id, tmdb_id, imdb_id, show_type in candidates:
+            if not tmdb_id:
+                lookup_result = lookup_results.get(show_id)
+                if isinstance(lookup_result, Exception):
+                    continue
+                found_data, detected_type = lookup_result or (None, None)
+                tmdb_id = found_data.get('id') if found_data else None
+                show_type = detected_type or show_type
+            if not tmdb_id:
+                continue
+
+            media_type = (
+                'tv'
+                if show_type in ('Series', 'Documentary Series', 'TV Show')
+                else 'movie'
+            )
+            futures[
+                executor.submit(
+                    self._fetch_tmdb_details,
+                    tmdb_id,
+                    media_type,
+                    request_pacer,
+                )
+            ] = show_id
+
+        results = {}
+        for future in as_completed(futures):
+            show_id = futures[future]
+            try:
+                results[show_id] = future.result()
+            except Exception as exc:
+                results[show_id] = exc
+        return results
+
     @staticmethod
     def _fetch_imdb_lookup(imdb_id, request_pacer):
         request_pacer.wait()
@@ -231,3 +278,12 @@ class Command(LoggableBaseCommand):
             client = TMDBClient(session=create_tmdb_session())
             _tmdb_lookup_thread.client = client
         return client.find_by_imdb_id(imdb_id)
+
+    @staticmethod
+    def _fetch_tmdb_details(tmdb_id, media_type, request_pacer):
+        request_pacer.wait()
+        client = getattr(_tmdb_lookup_thread, 'client', None)
+        if client is None:
+            client = TMDBClient(session=create_tmdb_session())
+            _tmdb_lookup_thread.client = client
+        return client.get_details(tmdb_id, media_type=media_type)

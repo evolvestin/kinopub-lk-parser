@@ -192,6 +192,8 @@ def sync_show_from_tmdb(
     media_type: str = 'movie',
     imdb_lookup_result: tuple[dict | None, str | None] | None = None,
     imdb_lookup_performed: bool = False,
+    tmdb_details: dict | None = None,
+    tmdb_details_performed: bool = False,
 ) -> Show | None:
     show = None
     if show_id:
@@ -235,7 +237,11 @@ def sync_show_from_tmdb(
                 return show
             target_tmdb_id = show.tmdb_id or target_tmdb_id
 
-    details = client.get_details(target_tmdb_id, media_type=media_type)
+    details = (
+        tmdb_details
+        if tmdb_details_performed
+        else client.get_details(target_tmdb_id, media_type=media_type)
+    )
     if not details:
         return None
 

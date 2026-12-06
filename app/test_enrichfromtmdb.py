@@ -1,5 +1,5 @@
 from threading import get_ident
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 import requests
 
@@ -34,6 +34,30 @@ class EnrichFromTmdbTests(TestCase):
         )
         show.refresh_from_db()
         self.assertIsNotNone(show.tmdb_enrichment_checked_at)
+
+    @patch('app.management.commands.enrichfromtmdb.sync_show_from_tmdb', return_value=None)
+    @patch.object(Command, '_fetch_tmdb_details', return_value={'id': 321})
+    @patch.object(Command, '_fetch_imdb_lookup', return_value=({'id': 321}, 'movie'))
+    def test_prefetches_details_and_passes_them_to_serial_catalog_sync(
+        self, lookup, details, sync_show_from_tmdb
+    ):
+        show = Show.objects.create(imdb_id='tt1234567', title='IMDb only', type='Movie')
+
+        call_command('enrichfromtmdb', limit=1)
+
+        lookup.assert_called_once()
+        details.assert_called_once()
+        self.assertEqual(details.call_args.args[:2], (321, 'movie'))
+        sync_show_from_tmdb.assert_called_once_with(
+            show_id=show.id,
+            tmdb_id=None,
+            imdb_id='tt1234567',
+            media_type='movie',
+            imdb_lookup_result=({'id': 321}, 'movie'),
+            imdb_lookup_performed=True,
+            tmdb_details={'id': 321},
+            tmdb_details_performed=True,
+        )
 
     @patch('app.management.commands.enrichfromtmdb.sync_show_from_tmdb')
     @patch.object(Command, '_fetch_imdb_lookup', return_value=(None, None))
@@ -74,7 +98,10 @@ class EnrichFromTmdbTests(TestCase):
         self.assertIsNone(show.tmdb_enrichment_checked_at)
 
     @patch('app.management.commands.enrichfromtmdb.sync_show_from_tmdb', return_value=None)
-    def test_keeps_tmdb_id_only_shows_in_the_existing_enrichment_pass(self, sync_show_from_tmdb):
+    @patch.object(Command, '_fetch_tmdb_details', return_value=None)
+    def test_keeps_tmdb_id_only_shows_in_the_existing_enrichment_pass(
+        self, _fetch_details, sync_show_from_tmdb
+    ):
         show = Show.objects.create(
             tmdb_id=123,
             title='TMDB only',
@@ -84,13 +111,11 @@ class EnrichFromTmdbTests(TestCase):
 
         call_command('enrichfromtmdb', limit=10)
 
-        sync_show_from_tmdb.assert_has_calls(
-            [
-                call(
-                    show_id=show.id,
-                    tmdb_id=123,
-                    imdb_id=None,
-                    media_type='movie',
-                )
-            ]
+        sync_show_from_tmdb.assert_called_once()
+        kwargs = sync_show_from_tmdb.call_args.kwargs
+        self.assertEqual(
+            {key: kwargs[key] for key in ('show_id', 'tmdb_id', 'imdb_id', 'media_type')},
+            {'show_id': show.id, 'tmdb_id': 123, 'imdb_id': None, 'media_type': 'movie'},
         )
+        self.assertIsNone(kwargs['tmdb_details'])
+        self.assertTrue(kwargs['tmdb_details_performed'])

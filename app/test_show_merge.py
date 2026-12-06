@@ -449,6 +449,39 @@ class ShowMergeTests(TestCase):
         client_class.return_value.get_details.assert_not_called()
 
     @patch('app.services.tmdb_client.TMDBClient')
+    def test_prefetched_tmdb_details_are_applied_without_repeating_api_call(self, client_class):
+        show = Show.objects.create(
+            imdb_id='tt0025637',
+            title='Existing title',
+            original_title='Existing title',
+            type='Movie',
+        )
+        details = {
+            'external_ids': {'imdb_id': 'tt0025637'},
+            'title': 'Updated title',
+            'original_title': 'Updated title',
+            'release_date': '1935-01-01',
+            'overview': 'Updated plot',
+            'poster_path': '/updated.jpg',
+            'genres': [],
+            'production_countries': [],
+            'credits': {'cast': [], 'crew': []},
+        }
+
+        updated = sync_show_from_tmdb(
+            show_id=show.id,
+            tmdb_id=321,
+            imdb_id='tt0025637',
+            tmdb_details=details,
+            tmdb_details_performed=True,
+        )
+
+        self.assertEqual(updated.plot, 'Updated plot')
+        self.assertEqual(updated.tmdb_poster_path, '/updated.jpg')
+        client_class.return_value.find_by_imdb_id.assert_not_called()
+        client_class.return_value.get_details.assert_not_called()
+
+    @patch('app.services.tmdb_client.TMDBClient')
     def test_imdb_only_lookup_skips_details_when_existing_tmdb_row_is_complete(self, client_class):
         canonical = Show.objects.create(
             tmdb_id=386817,
