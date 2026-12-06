@@ -32,6 +32,17 @@ TMDB_STATUS_MAPPING = {
 _tmdb_session = None
 
 
+def _has_complete_tmdb_metadata(show: Show) -> bool:
+    return bool(
+        show.tmdb_poster_path
+        and show.plot
+        and show.year
+        and show.genres.exists()
+        and show.countries.exists()
+        and ShowCrew.objects.filter(show_id=show.id).exists()
+    )
+
+
 def get_tmdb_session():
     global _tmdb_session
     if _tmdb_session is None:
@@ -193,6 +204,23 @@ def sync_show_from_tmdb(
 
     if not target_tmdb_id:
         return None
+
+    if show and target_imdb_id and not show.tmdb_id:
+        existing_tmdb_show = Show.objects.filter(tmdb_id=target_tmdb_id).first()
+        if existing_tmdb_show and existing_tmdb_show.id != show.id:
+            if show.kinopub_id and not existing_tmdb_show.kinopub_id:
+                canonical_id, duplicate_id = show.id, existing_tmdb_show.id
+            else:
+                canonical_id, duplicate_id = existing_tmdb_show.id, show.id
+            merge_show_records(
+                canonical_id,
+                duplicate_id,
+                preferred_imdb_id=target_imdb_id,
+            )
+            show = Show.objects.get(pk=canonical_id)
+            if _has_complete_tmdb_metadata(show):
+                return show
+            target_tmdb_id = show.tmdb_id or target_tmdb_id
 
     details = client.get_details(target_tmdb_id, media_type=media_type)
     if not details:

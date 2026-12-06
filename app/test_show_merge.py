@@ -428,6 +428,41 @@ class ShowMergeTests(TestCase):
         self.assertEqual(merged.tmdb_poster_path, '/pastukh.jpg')
 
     @patch('app.services.tmdb_client.TMDBClient')
+    def test_imdb_only_lookup_skips_details_when_existing_tmdb_row_is_complete(self, client_class):
+        canonical = Show.objects.create(
+            tmdb_id=386817,
+            imdb_id=None,
+            title='Established title',
+            original_title='Established title',
+            type='Movie',
+            year=1935,
+            plot='Existing plot',
+            tmdb_poster_path='/established.jpg',
+        )
+        canonical.genres.add(Genre.objects.create(name='Drama'))
+        canonical.countries.add(Country.objects.create(name='France'))
+        person = Person.objects.create(name='Director')
+        ShowCrew.objects.create(show=canonical, person=person, profession='Director')
+        duplicate = Show.objects.create(
+            imdb_id='tt0025635',
+            title='Established title',
+            original_title='Established title',
+            type='Movie',
+        )
+        client = client_class.return_value
+        client.find_by_imdb_id.return_value = ({'id': 386817}, 'movie')
+
+        merged = sync_show_from_tmdb(
+            show_id=duplicate.id,
+            imdb_id='tt0025635',
+            media_type='movie',
+        )
+
+        self.assertEqual(merged.id, canonical.id)
+        self.assertFalse(Show.objects.filter(id=duplicate.id).exists())
+        client.get_details.assert_not_called()
+
+    @patch('app.services.tmdb_client.TMDBClient')
     def test_tmdb_sync_resolves_conflicting_tmdb_ids_when_imdb_matches(self, client_class):
         canonical = Show.objects.create(
             kinopub_id=1004,
