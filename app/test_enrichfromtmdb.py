@@ -1,14 +1,19 @@
+from threading import get_ident
 from unittest.mock import call, patch
+
+import requests
 
 from django.core.management import call_command
 from django.test import TestCase
 
+from app.management.commands.enrichfromtmdb import Command
 from app.models import Show
 
 
 class EnrichFromTmdbTests(TestCase):
     @patch('app.management.commands.enrichfromtmdb.sync_show_from_tmdb', return_value=None)
-    def test_enriches_imdb_only_show_by_imdb_id(self, sync_show_from_tmdb):
+    @patch.object(Command, '_fetch_imdb_lookup', return_value=(None, None))
+    def test_enriches_imdb_only_show_by_imdb_id(self, _fetch_imdb_lookup, sync_show_from_tmdb):
         show = Show.objects.create(
             imdb_id='tt1234567',
             imdb_url='https://www.imdb.com/title/tt1234567/',
@@ -24,9 +29,49 @@ class EnrichFromTmdbTests(TestCase):
             tmdb_id=None,
             imdb_id='tt1234567',
             media_type='movie',
+            imdb_lookup_result=(None, None),
+            imdb_lookup_performed=True,
         )
         show.refresh_from_db()
         self.assertIsNotNone(show.tmdb_enrichment_checked_at)
+
+    @patch('app.management.commands.enrichfromtmdb.sync_show_from_tmdb')
+    @patch.object(Command, '_fetch_imdb_lookup', return_value=(None, None))
+    def test_catalog_sync_remains_serial_after_parallel_lookups(
+        self, lookup, sync_show_from_tmdb
+    ):
+        shows = [
+            Show.objects.create(imdb_id=f'tt123456{i}', title=f'IMDb only {i}', type='Movie')
+            for i in range(2)
+        ]
+        main_thread = get_ident()
+        sync_threads = []
+
+        def sync_serially(**kwargs):
+            sync_threads.append(get_ident())
+            self.assertEqual(lookup.call_count, 2)
+            return None
+
+        sync_show_from_tmdb.side_effect = sync_serially
+
+        call_command('enrichfromtmdb', limit=10)
+
+        self.assertEqual(sync_threads, [main_thread, main_thread])
+        self.assertEqual(lookup.call_count, 2)
+        for show in shows:
+            show.refresh_from_db()
+            self.assertIsNotNone(show.tmdb_enrichment_checked_at)
+
+    @patch('app.management.commands.enrichfromtmdb.sync_show_from_tmdb')
+    @patch.object(Command, '_fetch_imdb_lookup', side_effect=requests.Timeout('lookup timed out'))
+    def test_lookup_timeout_is_logged_and_left_retryable(self, _lookup, sync_show_from_tmdb):
+        show = Show.objects.create(imdb_id='tt1234567', title='IMDb only', type='Movie')
+
+        call_command('enrichfromtmdb', limit=10)
+
+        sync_show_from_tmdb.assert_not_called()
+        show.refresh_from_db()
+        self.assertIsNone(show.tmdb_enrichment_checked_at)
 
     @patch('app.management.commands.enrichfromtmdb.sync_show_from_tmdb', return_value=None)
     def test_keeps_tmdb_id_only_shows_in_the_existing_enrichment_pass(self, sync_show_from_tmdb):

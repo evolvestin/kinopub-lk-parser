@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
+from threading import Lock, local
 import time
 
 import requests
@@ -9,12 +11,31 @@ from django.utils import timezone
 
 from app.management.base import LoggableBaseCommand
 from app.models import Show, ShowCrew
-from app.services.tmdb_client import sync_show_from_tmdb
+from app.services.tmdb_client import TMDBClient, create_tmdb_session, sync_show_from_tmdb
 
 logger = logging.getLogger(__name__)
+_tmdb_lookup_thread = local()
+
+
+class _RequestPacer:
+    def __init__(self, interval=0.2):
+        self.interval = interval
+        self.lock = Lock()
+        self.next_request_at = 0.0
+
+    def wait(self):
+        with self.lock:
+            now = time.monotonic()
+            delay = max(0.0, self.next_request_at - now)
+            self.next_request_at = max(now, self.next_request_at) + self.interval
+        if delay:
+            time.sleep(delay)
 
 
 class Command(LoggableBaseCommand):
+    LOOKUP_WORKERS = 4
+    LOOKUP_BATCH_SIZE = 100
+
     help = (
         'Enriches bare TMDB and IMDb-only shows with metadata, genres, countries, '
         'and crew.'
@@ -93,65 +114,89 @@ class Command(LoggableBaseCommand):
         )
         consecutive_errors = 0
         error_threshold = 10
+        request_pacer = _RequestPacer()
 
         try:
-            for show_id, tmdb_id, imdb_id, show_type in candidates:
-                try:
-                    media_type = (
-                        'tv'
-                        if show_type in ('Series', 'Documentary Series', 'TV Show')
-                        else 'movie'
-                    )
-                    updated_show = sync_show_from_tmdb(
-                        show_id=show_id,
-                        tmdb_id=tmdb_id,
-                        imdb_id=imdb_id,
-                        media_type=media_type,
+            with ThreadPoolExecutor(max_workers=self.LOOKUP_WORKERS) as lookup_executor:
+                for batch_start in range(0, len(candidates), self.LOOKUP_BATCH_SIZE):
+                    batch = candidates[batch_start : batch_start + self.LOOKUP_BATCH_SIZE]
+                    lookup_results = self._prefetch_imdb_lookups(
+                        batch, lookup_executor, request_pacer
                     )
 
-                    if updated_show:
-                        success_count += 1
-                    else:
-                        no_data_count += 1
-                        Show.objects.filter(id=show_id).update(updated_at=timezone.now())
+                    # Only external lookups are concurrent. Apply every catalog
+                    # mutation in the existing serial order while the task holds
+                    # the shared catalog and rating locks.
+                    for show_id, tmdb_id, imdb_id, show_type in batch:
+                        try:
+                            media_type = (
+                                'tv'
+                                if show_type in ('Series', 'Documentary Series', 'TV Show')
+                                else 'movie'
+                            )
+                            sync_kwargs = {
+                                'show_id': show_id,
+                                'tmdb_id': tmdb_id,
+                                'imdb_id': imdb_id,
+                                'media_type': media_type,
+                            }
+                            if show_id in lookup_results:
+                                lookup_result = lookup_results[show_id]
+                                if isinstance(lookup_result, Exception):
+                                    raise lookup_result
+                                sync_kwargs.update(
+                                    imdb_lookup_result=lookup_result,
+                                    imdb_lookup_performed=True,
+                                )
+                            updated_show = sync_show_from_tmdb(**sync_kwargs)
 
-                    checked_show_id = updated_show.id if updated_show else show_id
+                            if updated_show:
+                                success_count += 1
+                            else:
+                                no_data_count += 1
+                                Show.objects.filter(id=show_id).update(updated_at=timezone.now())
 
-                    # A successful TMDB request is terminal for this enrichment pass:
-                    # fields absent from the response are genuine missing data and must
-                    # not cause the same show to be selected on every hourly run.
-                    Show.objects.filter(id=checked_show_id).update(
-                        tmdb_enrichment_checked_at=timezone.now()
-                    )
+                            checked_show_id = updated_show.id if updated_show else show_id
 
-                    processed_count += 1
-                    consecutive_errors = 0
-                    time.sleep(0.04)
+                            # A successful TMDB request is terminal for this enrichment pass:
+                            # fields absent from the response are genuine missing data and must
+                            # not cause the same show to be selected on every hourly run.
+                            Show.objects.filter(id=checked_show_id).update(
+                                tmdb_enrichment_checked_at=timezone.now()
+                            )
 
-                except SoftTimeLimitExceeded:
-                    raise
-                except requests.RequestException as e:
-                    consecutive_errors += 1
-                    logging.warning(
-                        f'TMDB API request failed for show_id={show_id} (tmdb_id={tmdb_id}): {e}'
-                    )
-                    if getattr(e.response, 'status_code', None) == 429:
-                        time.sleep(3)
+                            processed_count += 1
+                            consecutive_errors = 0
+                            time.sleep(0.04)
+
+                        except SoftTimeLimitExceeded:
+                            raise
+                        except requests.RequestException as e:
+                            consecutive_errors += 1
+                            logging.warning(
+                                f'TMDB API request failed for show_id={show_id} '
+                                f'(tmdb_id={tmdb_id}): {e}'
+                            )
+                            if getattr(e.response, 'status_code', None) == 429:
+                                time.sleep(3)
+
+                            if consecutive_errors >= error_threshold:
+                                logging.error(
+                                    'Aborting TMDB enrichment: Too many consecutive network errors.'
+                                )
+                                break
+                        except Exception as e:
+                            processed_count += 1
+                            logging.error(f'Error enriching show_id={show_id}: {e}', exc_info=True)
+
+                        if processed_count and processed_count % 500 == 0:
+                            logging.info(
+                                f'Enrichment progress: {processed_count}/{len(candidates)} processed...'
+                            )
+                            db.reset_queries()
 
                     if consecutive_errors >= error_threshold:
-                        logging.error(
-                            'Aborting TMDB enrichment: Too many consecutive network errors.'
-                        )
                         break
-                except Exception as e:
-                    processed_count += 1
-                    logging.error(f'Error enriching show_id={show_id}: {e}', exc_info=True)
-
-                if processed_count % 500 == 0:
-                    logging.info(
-                        f'Enrichment progress: {processed_count}/{len(candidates)} processed...'
-                    )
-                    db.reset_queries()
 
         except SoftTimeLimitExceeded:
             logging.warning(
@@ -162,3 +207,27 @@ class Command(LoggableBaseCommand):
             f'TMDB enrichment completed. Processed: {processed_count}, '
             f'Successfully updated: {success_count}, No data from TMDB: {no_data_count}'
         )
+
+    def _prefetch_imdb_lookups(self, candidates, executor, request_pacer):
+        futures = {
+            executor.submit(self._fetch_imdb_lookup, imdb_id, request_pacer): show_id
+            for show_id, tmdb_id, imdb_id, _ in candidates
+            if tmdb_id is None and imdb_id
+        }
+        results = {}
+        for future in as_completed(futures):
+            show_id = futures[future]
+            try:
+                results[show_id] = future.result()
+            except Exception as exc:
+                results[show_id] = exc
+        return results
+
+    @staticmethod
+    def _fetch_imdb_lookup(imdb_id, request_pacer):
+        request_pacer.wait()
+        client = getattr(_tmdb_lookup_thread, 'client', None)
+        if client is None:
+            client = TMDBClient(session=create_tmdb_session())
+            _tmdb_lookup_thread.client = client
+        return client.find_by_imdb_id(imdb_id)

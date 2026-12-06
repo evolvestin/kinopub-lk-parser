@@ -428,6 +428,27 @@ class ShowMergeTests(TestCase):
         self.assertEqual(merged.tmdb_poster_path, '/pastukh.jpg')
 
     @patch('app.services.tmdb_client.TMDBClient')
+    def test_prefetched_missing_imdb_match_does_not_repeat_tmdb_lookup(self, client_class):
+        show = Show.objects.create(
+            imdb_id='tt0025636',
+            title='Unmatched title',
+            original_title='Unmatched title',
+            type='Movie',
+        )
+
+        result = sync_show_from_tmdb(
+            show_id=show.id,
+            imdb_id='tt0025636',
+            media_type='movie',
+            imdb_lookup_result=(None, None),
+            imdb_lookup_performed=True,
+        )
+
+        self.assertIsNone(result)
+        client_class.return_value.find_by_imdb_id.assert_not_called()
+        client_class.return_value.get_details.assert_not_called()
+
+    @patch('app.services.tmdb_client.TMDBClient')
     def test_imdb_only_lookup_skips_details_when_existing_tmdb_row_is_complete(self, client_class):
         canonical = Show.objects.create(
             tmdb_id=386817,

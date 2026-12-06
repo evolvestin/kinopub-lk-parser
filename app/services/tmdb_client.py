@@ -43,33 +43,38 @@ def _has_complete_tmdb_metadata(show: Show) -> bool:
     )
 
 
+def create_tmdb_session():
+    session = requests.Session()
+    proxy = settings.TMDB_PROXY
+    if proxy:
+        session.proxies = {
+            'http': proxy,
+            'https': proxy,
+        }
+    retry_strategy = Retry(
+        total=3,
+        backoff_factor=1,
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=['GET'],
+    )
+    adapter = HTTPAdapter(max_retries=retry_strategy)
+    session.mount('http://', adapter)
+    session.mount('https://', adapter)
+    return session
+
+
 def get_tmdb_session():
     global _tmdb_session
     if _tmdb_session is None:
-        _tmdb_session = requests.Session()
-        proxy = settings.TMDB_PROXY
-        if proxy:
-            _tmdb_session.proxies = {
-                'http': proxy,
-                'https': proxy,
-            }
-        retry_strategy = Retry(
-            total=3,
-            backoff_factor=1,
-            status_forcelist=[429, 500, 502, 503, 504],
-            allowed_methods=['GET'],
-        )
-        adapter = HTTPAdapter(max_retries=retry_strategy)
-        _tmdb_session.mount('http://', adapter)
-        _tmdb_session.mount('https://', adapter)
+        _tmdb_session = create_tmdb_session()
     return _tmdb_session
 
 
 class TMDBClient:
-    def __init__(self):
+    def __init__(self, session=None):
         self.api_key = settings.TMDB_API_KEY
         self.base_url = settings.TMDB_API_BASE_URL
-        self.session = get_tmdb_session()
+        self.session = session or get_tmdb_session()
 
     def _get_headers_and_params(self) -> tuple[dict, dict]:
         headers = {}
@@ -181,7 +186,12 @@ def _save_tmdb_person(person: Person, person_data: dict) -> Person:
 
 
 def sync_show_from_tmdb(
-    show_id: int = None, tmdb_id: int = None, imdb_id: str = None, media_type: str = 'movie'
+    show_id: int = None,
+    tmdb_id: int = None,
+    imdb_id: str = None,
+    media_type: str = 'movie',
+    imdb_lookup_result: tuple[dict | None, str | None] | None = None,
+    imdb_lookup_performed: bool = False,
 ) -> Show | None:
     show = None
     if show_id:
@@ -196,7 +206,10 @@ def sync_show_from_tmdb(
     target_imdb_id = imdb_id or (show.imdb_id if show else None)
 
     if not target_tmdb_id and target_imdb_id:
-        found_data, detected_type = client.find_by_imdb_id(target_imdb_id)
+        if imdb_lookup_performed:
+            found_data, detected_type = imdb_lookup_result or (None, None)
+        else:
+            found_data, detected_type = client.find_by_imdb_id(target_imdb_id)
         if found_data:
             target_tmdb_id = found_data.get('id')
             if detected_type:
