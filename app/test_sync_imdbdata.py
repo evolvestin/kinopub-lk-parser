@@ -1,11 +1,14 @@
 import gzip
 import tempfile
+from datetime import datetime, timezone
+from unittest import skipUnless
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
 
 from app.management.commands.syncimdbdata import Command
-from app.models import Show
+from app.models import ExternalRating, Show
 
 
 class ImdbSyncHelperTests(SimpleTestCase):
@@ -68,3 +71,37 @@ class ImdbUrlFallbackMapTests(TestCase):
         self.assertEqual(url_map['tt1000002'], [url_only.id])
         self.assertEqual(url_map['tt1000004'], [mismatched.id])
         self.assertNotIn(direct_match.id, url_map.get('tt1000001', []))
+
+
+class ImdbPostgresBulkRatingImportTests(TestCase):
+    @skipUnless(connection.vendor == 'postgresql', 'PostgreSQL COPY importer only runs on PostgreSQL')
+    def test_copy_import_updates_direct_and_url_fallback_ratings(self):
+        direct = Show.objects.create(
+            title='Direct IMDb title', imdb_id='tt1000001', imdb_url='https://www.imdb.com/title/tt1000001/'
+        )
+        fallback = Show.objects.create(
+            title='URL-only IMDb title', imdb_url='https://www.imdb.com/title/tt1000002/'
+        )
+        direct_external = ExternalRating.objects.create(show=direct)
+        fallback_external = ExternalRating.objects.create(show=fallback)
+
+        with tempfile.NamedTemporaryFile(suffix='.tsv.gz') as file:
+            with gzip.open(file.name, 'wt', encoding='utf-8') as dataset:
+                dataset.write('tconst\taverageRating\tnumVotes\n')
+                dataset.write('tt1000001\t8.2\t125\n')
+                dataset.write('tt1000002\t7.4\t75\n')
+            result = Command()._process_ratings_postgres(
+                file.name,
+                {'tt1000002': [fallback.id]},
+                datetime(2026, 12, 7, tzinfo=timezone.utc),
+            )
+
+        direct.refresh_from_db()
+        fallback.refresh_from_db()
+        direct_external.refresh_from_db()
+        fallback_external.refresh_from_db()
+        self.assertEqual((direct.imdb_rating, direct.imdb_votes, direct.imdb_rating_available), (8.2, 125, True))
+        self.assertEqual((fallback.imdb_rating, fallback.imdb_votes, fallback.imdb_rating_available), (7.4, 75, True))
+        self.assertEqual((direct_external.imdb, fallback_external.imdb), (8.2, 7.4))
+        self.assertEqual(result['updated'], 2)
+        self.assertEqual(result['url_fallback'], 1)
