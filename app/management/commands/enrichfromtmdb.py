@@ -15,8 +15,10 @@ from app.services.tmdb_client import TMDBClient, create_tmdb_session, sync_show_
 
 logger = logging.getLogger(__name__)
 _tmdb_lookup_thread = local()
-TMDB_REQUESTS_PER_SECOND = 10
-TMDB_MARKER_UPDATE_BATCH_SIZE = 250
+TMDB_REQUESTS_PER_SECOND = 15
+# The candidate window is capped at 9,000 rows, so a 5,000-ID update keeps
+# parameter counts bounded without issuing dozens of tiny UPDATE statements.
+TMDB_MARKER_UPDATE_BATCH_SIZE = 5000
 
 
 class _RequestPacer:
@@ -212,7 +214,6 @@ class Command(LoggableBaseCommand):
 
                             processed_count += 1
                             consecutive_errors = 0
-                            time.sleep(0.04)
 
                         except SoftTimeLimitExceeded:
                             raise

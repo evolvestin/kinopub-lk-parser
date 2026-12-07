@@ -533,12 +533,11 @@ if ENVIRONMENT == 'PROD':
             },
             'enrich_tmdb_shows': {
                 'task': 'app.tasks.enrich_tmdb_shows_task',
-                # Fill more of the hourly window without approaching TMDB's
-                # approximate request ceiling. Expiry avoids stale duplicate
-                # runs when the shared worker is occupied by another task.
-                'schedule': crontab(minute=0),
+                # Run twice per hour while the backlog is active. Expiry
+                # prevents missed windows from piling up behind a busy worker.
+                'schedule': crontab(minute='*/30'),
                 'kwargs': {'limit': 9000},
-                'options': {'expires': 3500},
+                'options': {'expires': 1700},
             },
         }
     )
