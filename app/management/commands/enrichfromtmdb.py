@@ -59,20 +59,19 @@ class Command(LoggableBaseCommand):
         genre_rows = Show.genres.through.objects.filter(show_id=OuterRef('pk'))
         country_rows = Show.countries.through.objects.filter(show_id=OuterRef('pk'))
         crew_rows = ShowCrew.objects.filter(show_id=OuterRef('pk'))
-        incomplete_metadata = (
-            Q(plot__isnull=True)
-            | Q(plot='')
-            | Q(year__isnull=True)
-            | Q(has_genres=False)
-            | Q(has_countries=False)
-            | Q(has_crew=False)
-            | Q(tmdb_poster_path__isnull=True)
-            | Q(tmdb_poster_path='')
-        )
         candidate_fields = ('updated_at', 'id', 'tmdb_id', 'imdb_id', 'type')
+        tmdb_check_fields = candidate_fields + (
+            'plot',
+            'year',
+            'tmdb_poster_path',
+            'has_genres',
+            'has_countries',
+            'has_crew',
+        )
         tmdb_candidates = []
+        complete_tmdb_ids = []
         if limit > 0:
-            tmdb_candidates = list(
+            unchecked_tmdb_rows = list(
                 Show.objects.filter(tmdb_enrichment_checked_at__isnull=True)
                 .filter(tmdb_id__isnull=False)
                 .annotate(
@@ -80,9 +79,28 @@ class Command(LoggableBaseCommand):
                     has_countries=Exists(country_rows),
                     has_crew=Exists(crew_rows),
                 )
-                .filter(incomplete_metadata)
                 .order_by('updated_at', 'id')
-                .values_list(*candidate_fields)[:limit]
+                .values_list(*tmdb_check_fields)[:limit]
+            )
+            for row in unchecked_tmdb_rows:
+                updated_at, show_id, tmdb_id, imdb_id, show_type = row[:5]
+                plot, year, poster_path, has_genres, has_countries, has_crew = row[5:]
+                if (
+                    plot
+                    and year is not None
+                    and poster_path
+                    and has_genres
+                    and has_countries
+                    and has_crew
+                ):
+                    complete_tmdb_ids.append(show_id)
+                else:
+                    tmdb_candidates.append(
+                        (updated_at, show_id, tmdb_id, imdb_id, show_type)
+                    )
+        if complete_tmdb_ids:
+            Show.objects.filter(id__in=complete_tmdb_ids).update(
+                tmdb_enrichment_checked_at=timezone.now()
             )
         remaining_limit = max(0, limit - len(tmdb_candidates))
         imdb_candidates = []

@@ -1,5 +1,5 @@
 from threading import get_ident
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import requests
 
@@ -151,3 +151,36 @@ class EnrichFromTmdbTests(TestCase):
         self.assertEqual(sync_show_from_tmdb.call_args.kwargs['show_id'], tmdb_show.id)
         imdb_only.refresh_from_db()
         self.assertIsNone(imdb_only.tmdb_enrichment_checked_at)
+
+    @patch('app.management.commands.enrichfromtmdb.sync_show_from_tmdb', return_value=None)
+    @patch.object(Command, '_fetch_imdb_lookup', return_value=(None, None))
+    def test_advances_past_complete_tmdb_rows_without_external_requests(
+        self, _fetch_imdb_lookup, sync_show_from_tmdb
+    ):
+        complete = Show.objects.create(
+            tmdb_id=321,
+            title='Already complete',
+            original_title='Already complete',
+            type='Movie',
+            year=2020,
+            plot='Plot',
+            tmdb_poster_path='/poster.jpg',
+        )
+        complete.genres.add(Genre.objects.create(name='Drama'))
+        complete.countries.add(Country.objects.create(name='France'))
+        person = Person.objects.create(name='Director')
+        ShowCrew.objects.create(show=complete, person=person, profession='Director')
+        imdb_only = Show.objects.create(
+            imdb_id='tt7654321',
+            title='IMDb only',
+            original_title='IMDb only',
+            type='Movie',
+        )
+
+        call_command('enrichfromtmdb', limit=1)
+
+        sync_show_from_tmdb.assert_called_once()
+        self.assertEqual(sync_show_from_tmdb.call_args.kwargs['show_id'], imdb_only.id)
+        _fetch_imdb_lookup.assert_called_once_with('tt7654321', ANY)
+        complete.refresh_from_db()
+        self.assertIsNotNone(complete.tmdb_enrichment_checked_at)
