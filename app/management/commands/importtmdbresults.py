@@ -156,10 +156,18 @@ class Command(LoggableBaseCommand):
             for record in found_records
             if record.get('resolved_tmdb_id')
         }
-        tmdb_owners = dict(
-            Show.objects.filter(tmdb_id__in=tmdb_ids).values_list('tmdb_id', 'id')
-        ) if tmdb_ids else {}
+        tmdb_owners = (
+            {
+                (tmdb_id, show_type): show_id
+                for tmdb_id, show_type, show_id in Show.objects.filter(
+                    tmdb_id__in=tmdb_ids
+                ).values_list('tmdb_id', 'type', 'id')
+            }
+            if tmdb_ids
+            else {}
+        )
         reserved_tmdb_ids = {}
+        tmdb_conflicts = []
         genre_names = set()
         country_names = set()
         genre_links = []
@@ -205,17 +213,15 @@ class Command(LoggableBaseCommand):
                 resolved_tmdb_id = record.get('resolved_tmdb_id')
                 if resolved_tmdb_id:
                     resolved_tmdb_id = int(resolved_tmdb_id)
-                    owner_id = tmdb_owners.get(resolved_tmdb_id)
-                    reserved_owner = reserved_tmdb_ids.get(resolved_tmdb_id)
+                    tmdb_identity = (resolved_tmdb_id, resolved_type)
+                    owner_id = tmdb_owners.get(tmdb_identity)
+                    reserved_owner = reserved_tmdb_ids.get(tmdb_identity)
                     if owner_id in (None, show.id) and reserved_owner in (None, show.id):
                         show.tmdb_id = resolved_tmdb_id
-                        reserved_tmdb_ids[resolved_tmdb_id] = show.id
+                        reserved_tmdb_ids[tmdb_identity] = show.id
                     else:
-                        logger.warning(
-                            'Skipping conflicting TMDB ID %s for show_id=%s (owner=%s).',
-                            resolved_tmdb_id,
-                            show.id,
-                            owner_id or reserved_owner,
+                        tmdb_conflicts.append(
+                            (resolved_tmdb_id, resolved_type, show.id, owner_id or reserved_owner)
                         )
 
                 external_ids = details.get('external_ids') or {}
@@ -257,6 +263,7 @@ class Command(LoggableBaseCommand):
 
             if dry_run:
                 transaction.set_rollback(True)
+                self._log_tmdb_conflicts(tmdb_conflicts)
                 return {
                     'shows': len(updates),
                     'found': sum(record['status'] == 'found' for record in records),
@@ -356,12 +363,23 @@ class Command(LoggableBaseCommand):
                         ignore_conflicts=True,
                     )
 
+        self._log_tmdb_conflicts(tmdb_conflicts)
+
         return {
             'shows': len(updates),
             'found': sum(record['status'] == 'found' for record in records),
             'not_found': sum(record['status'] == 'not_found' for record in records),
             'errors': sum(record['status'] == 'error' for record in records),
         }
+
+    @staticmethod
+    def _log_tmdb_conflicts(conflicts):
+        if conflicts:
+            logger.warning(
+                'Skipped %s same-media TMDB ID collisions; sample=%s',
+                len(conflicts),
+                conflicts[:10],
+            )
 
     @staticmethod
     def _apply_credits(records, batch_size, now):

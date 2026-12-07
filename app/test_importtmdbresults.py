@@ -98,3 +98,30 @@ class ImportTmdbResultsTests(TestCase):
         self.assertIsNone(show.tmdb_id)
         self.assertEqual(show.title, 'After')
         self.assertIsNotNone(show.tmdb_enrichment_checked_at)
+
+    def test_same_numeric_tmdb_id_can_belong_to_movie_and_series(self):
+        movie = Show.objects.create(
+            tmdb_id=321,
+            imdb_id='tt7654321',
+            title='Movie title',
+            original_title='Movie title',
+            type='Movie',
+        )
+        show = self._show()
+        record = self._record(show)
+        record['media_type'] = 'tv'
+        record['details']['name'] = record['details'].pop('title')
+        record['details']['original_name'] = record['details'].pop('original_title')
+        record['details']['first_air_date'] = record['details'].pop('release_date')
+        record['details']['title'] = None
+        record['details']['original_title'] = None
+
+        Command()._apply_chunk([record], batch_size=100, dry_run=False)
+
+        movie.refresh_from_db()
+        show.refresh_from_db()
+        self.assertEqual(movie.tmdb_id, 321)
+        self.assertEqual(movie.type, 'Movie')
+        self.assertEqual(show.tmdb_id, 321)
+        self.assertEqual(show.type, 'Series')
+        self.assertEqual(Show.objects.filter(tmdb_id=321).count(), 2)

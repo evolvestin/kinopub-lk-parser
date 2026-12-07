@@ -54,7 +54,7 @@ class Command(LoggableBaseCommand):
 
         initial_db_count = Show.objects.count()
         existing_tmdb_ids = set(
-            Show.objects.filter(tmdb_id__isnull=False).values_list('tmdb_id', flat=True)
+            Show.objects.filter(tmdb_id__isnull=False).values_list('tmdb_id', 'type')
         )
 
         total_processed_dump = 0
@@ -130,7 +130,7 @@ class Command(LoggableBaseCommand):
         self,
         dump_file_path: str,
         media_type: str,
-        existing_tmdb_ids: set[int],
+        existing_tmdb_ids: set[tuple[int, str]],
         batch_size: int,
     ) -> tuple[int, int, int]:
         show_type_val = (
@@ -163,7 +163,8 @@ class Command(LoggableBaseCommand):
                     if not tmdb_id:
                         continue
 
-                    if tmdb_id in existing_tmdb_ids:
+                    tmdb_identity = (tmdb_id, show_type_val)
+                    if tmdb_identity in existing_tmdb_ids:
                         already_existed_count += 1
                         continue
 
@@ -179,7 +180,7 @@ class Command(LoggableBaseCommand):
                         type=show_type_val,
                     )
                     batch_to_create.append(show_obj)
-                    existing_tmdb_ids.add(tmdb_id)
+                    existing_tmdb_ids.add(tmdb_identity)
 
                     if len(batch_to_create) >= batch_size:
                         created = Show.objects.bulk_create(batch_to_create, ignore_conflicts=True)

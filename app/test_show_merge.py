@@ -32,6 +32,51 @@ from shared.media import build_show_poster_options
 
 
 class ShowMergeTests(TestCase):
+    @patch('app.services.tmdb_client.TMDBClient')
+    def test_tmdb_numeric_id_is_scoped_to_media_type(self, client_class):
+        movie = Show.objects.create(
+            tmdb_id=288321,
+            imdb_id='tt0039859',
+            title='Spoilers of the North',
+            original_title='Spoilers of the North',
+            type='Movie',
+            year=1947,
+        )
+        series = Show.objects.create(
+            imdb_id='tt0162967',
+            title='Frontiers',
+            original_title='Frontiers',
+            type='Movie',
+        )
+        client = client_class.return_value
+        client.find_by_imdb_id.return_value = ({'id': 288321}, 'tv')
+        client.get_details.return_value = {
+            'external_ids': {'imdb_id': 'tt0162967'},
+            'name': 'Frontiers',
+            'original_name': 'Frontiers',
+            'first_air_date': '1996-05-07',
+            'overview': '',
+            'genres': [],
+            'production_countries': [],
+            'credits': {'cast': [], 'crew': []},
+        }
+
+        updated = sync_show_from_tmdb(
+            show_id=series.id,
+            imdb_id='tt0162967',
+            media_type='movie',
+        )
+
+        movie.refresh_from_db()
+        updated.refresh_from_db()
+        self.assertEqual(movie.title, 'Spoilers of the North')
+        self.assertEqual(movie.type, 'Movie')
+        self.assertEqual(movie.tmdb_id, 288321)
+        self.assertEqual(updated.id, series.id)
+        self.assertEqual(updated.tmdb_id, 288321)
+        self.assertEqual(updated.type, 'Series')
+        client.get_details.assert_called_once_with(288321, media_type='tv')
+
     def test_content_duplicate_command_merges_year_mismatch_and_keeps_conflicts(self):
         canonical = Show.objects.create(
             kinopub_id=11001,

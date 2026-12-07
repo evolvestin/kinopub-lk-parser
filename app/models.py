@@ -459,7 +459,7 @@ class Show(BaseModel):
         null=True, blank=True, unique=True, db_index=True, verbose_name='KinoPub ID'
     )
     tmdb_id = models.IntegerField(
-        null=True, blank=True, unique=True, db_index=True, verbose_name='TMDB ID'
+        null=True, blank=True, verbose_name='TMDB ID'
     )
     tmdb_enrichment_checked_at = models.DateTimeField(
         null=True,
@@ -598,6 +598,13 @@ class Show(BaseModel):
     class Meta:
         verbose_name = 'Show'
         verbose_name_plural = 'Shows'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['tmdb_id', 'type'],
+                condition=Q(tmdb_id__isnull=False),
+                name='uniq_show_tmdb_type',
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=['-poiskkino_updated_at'],

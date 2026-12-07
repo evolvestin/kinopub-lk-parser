@@ -195,11 +195,16 @@ def sync_show_from_tmdb(
     tmdb_details: dict | None = None,
     tmdb_details_performed: bool = False,
 ) -> Show | None:
+    resolved_type = (
+        SHOW_TYPE_MAPPING[ShowType.SERIES]
+        if media_type == 'tv'
+        else SHOW_TYPE_MAPPING[ShowType.MOVIE]
+    )
     show = None
     if show_id:
         show = Show.objects.filter(id=show_id).first()
     if not show and tmdb_id:
-        show = Show.objects.filter(tmdb_id=tmdb_id).first()
+        show = Show.objects.filter(tmdb_id=tmdb_id, type=resolved_type).first()
     if not show and imdb_id:
         show = Show.objects.filter(imdb_id=imdb_id).first()
 
@@ -216,12 +221,20 @@ def sync_show_from_tmdb(
             target_tmdb_id = found_data.get('id')
             if detected_type:
                 media_type = detected_type
+                resolved_type = (
+                    SHOW_TYPE_MAPPING[ShowType.SERIES]
+                    if media_type == 'tv'
+                    else SHOW_TYPE_MAPPING[ShowType.MOVIE]
+                )
 
     if not target_tmdb_id:
         return None
 
     if show and target_imdb_id and not show.tmdb_id:
-        existing_tmdb_show = Show.objects.filter(tmdb_id=target_tmdb_id).first()
+        existing_tmdb_show = Show.objects.filter(
+            tmdb_id=target_tmdb_id,
+            type=resolved_type,
+        ).first()
         if existing_tmdb_show and existing_tmdb_show.id != show.id:
             if show.kinopub_id and not existing_tmdb_show.kinopub_id:
                 canonical_id, duplicate_id = show.id, existing_tmdb_show.id
@@ -250,11 +263,6 @@ def sync_show_from_tmdb(
     raw_title = details.get('title') or details.get('name')
     raw_orig_title = details.get('original_title') or details.get('original_name')
     overview = details.get('overview')
-    resolved_type = (
-        SHOW_TYPE_MAPPING[ShowType.SERIES]
-        if media_type == 'tv'
-        else SHOW_TYPE_MAPPING[ShowType.MOVIE]
-    )
     content_identity_conflict = False
 
     if found_imdb_id:
@@ -315,6 +323,7 @@ def sync_show_from_tmdb(
         )
         tmdb_identity_conflict = bool(
             show
+            and show.type == content_match.type
             and show.tmdb_id
             and content_match.tmdb_id
             and show.tmdb_id != content_match.tmdb_id
@@ -331,7 +340,9 @@ def sync_show_from_tmdb(
             target_tmdb_id = show.tmdb_id or target_tmdb_id
 
     tmdb_match = (
-        Show.objects.filter(tmdb_id=target_tmdb_id).first() if target_tmdb_id else None
+        Show.objects.filter(tmdb_id=target_tmdb_id, type=resolved_type).first()
+        if target_tmdb_id
+        else None
     )
     if tmdb_match and not show:
         show = tmdb_match
