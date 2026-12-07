@@ -372,97 +372,140 @@ class Command(LoggableBaseCommand):
         stage_table = 'codex_imdb_rating_stage'
         fallback_table = 'codex_imdb_url_fallback_stage'
         matched_table = 'codex_imdb_rating_matches'
+        batch_size = 20000
         show_table = connection.ops.quote_name(Show._meta.db_table)
         external_table = connection.ops.quote_name(ExternalRating._meta.db_table)
 
-        with transaction.atomic():
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        f'CREATE TEMP TABLE {stage_table} ('
+                        'imdb_id text PRIMARY KEY, rating double precision NOT NULL, '
+                        'votes integer NOT NULL) ON COMMIT PRESERVE ROWS'
+                    )
+                    cursor.execute(
+                        f'CREATE TEMP TABLE {fallback_table} ('
+                        'show_id bigint PRIMARY KEY, imdb_id text NOT NULL) ON COMMIT PRESERVE ROWS'
+                    )
+
+                raw_connection = connection.connection
+                with raw_connection.cursor() as raw_cursor:
+                    with raw_cursor.copy(
+                        f'COPY {stage_table} (imdb_id, rating, votes) FROM STDIN'
+                    ) as copy:
+                        for row in self._rows(path):
+                            imdb_id = row.get('tconst')
+                            rating = self._parse_float(row.get('averageRating'))
+                            votes = self._parse_int(row.get('numVotes'))
+                            if not imdb_id or rating is None or votes is None:
+                                continue
+                            copy.write_row((imdb_id, rating, votes))
+                            processed += 1
+                            if processed % 250000 == 0:
+                                logger.info(
+                                    'IMDb PostgreSQL COPY progress: %s rating rows received '
+                                    '(%.1f rows/s).',
+                                    processed,
+                                    processed / max(time.monotonic() - started, 0.001),
+                                )
+
+                    with raw_cursor.copy(
+                        f'COPY {fallback_table} (show_id, imdb_id) FROM STDIN'
+                    ) as copy:
+                        for imdb_id, show_ids in imdb_url_map.items():
+                            for show_id in show_ids:
+                                copy.write_row((show_id, imdb_id))
+
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        f'CREATE TEMP TABLE {matched_table} ON COMMIT PRESERVE ROWS AS '
+                        f'SELECT s.id AS show_id, COALESCE(d.rating, f.rating) AS rating, '
+                        f'COALESCE(d.votes, f.votes) AS votes '
+                        f'FROM {show_table} s '
+                        f'LEFT JOIN {stage_table} d ON d.imdb_id = s.imdb_id '
+                        f'LEFT JOIN {fallback_table} fm ON fm.show_id = s.id '
+                        f'LEFT JOIN {stage_table} f ON f.imdb_id = fm.imdb_id '
+                        f'WHERE d.imdb_id IS NOT NULL OR f.imdb_id IS NOT NULL'
+                    )
+                    cursor.execute(f'CREATE UNIQUE INDEX ON {matched_table} (show_id)')
+                    cursor.execute(f'ANALYZE {stage_table}')
+                    cursor.execute(f'ANALYZE {fallback_table}')
+                    cursor.execute(f'ANALYZE {matched_table}')
+                    cursor.execute(
+                        f'SELECT count(*) FROM {show_table} s '
+                        f'JOIN {matched_table} m ON m.show_id = s.id '
+                        f'JOIN {fallback_table} fm ON fm.show_id = s.id '
+                        f'LEFT JOIN {stage_table} d ON d.imdb_id = s.imdb_id '
+                        f'WHERE d.imdb_id IS NULL'
+                    )
+                    url_fallback = cursor.fetchone()[0]
+
+            updated = 0
+            ids_backfilled = 0
+            external_updated = 0
+            last_show_id = 0
+            batch_no = 0
+
+            while True:
+                with transaction.atomic():
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            f'SELECT max(show_id) FROM ('
+                            f'SELECT show_id FROM {matched_table} '
+                            'WHERE show_id > %s ORDER BY show_id LIMIT %s'
+                            ') AS batch_ids',
+                            [last_show_id, batch_size],
+                        )
+                        high_show_id = cursor.fetchone()[0]
+                        if high_show_id is None:
+                            break
+
+                        cursor.execute(
+                            f'UPDATE {show_table} s SET imdb_id = fm.imdb_id '
+                            f'FROM {fallback_table} fm '
+                            f'JOIN {matched_table} m ON m.show_id = fm.show_id '
+                            f'WHERE s.id = fm.show_id AND m.show_id > %s AND m.show_id <= %s '
+                            f'AND (s.imdb_id IS NULL OR s.imdb_id = \'\') '
+                            f'AND NOT EXISTS (SELECT 1 FROM {show_table} owner '
+                            f'WHERE owner.imdb_id = fm.imdb_id AND owner.id <> s.id)',
+                            [last_show_id, high_show_id],
+                        )
+                        ids_backfilled += cursor.rowcount
+
+                        cursor.execute(
+                            f'UPDATE {show_table} s SET imdb_rating = m.rating, '
+                            f'imdb_votes = m.votes, imdb_rating_available = TRUE, '
+                            f'imdb_rating_updated_at = %s FROM {matched_table} m '
+                            f'WHERE s.id = m.show_id AND m.show_id > %s AND m.show_id <= %s',
+                            [updated_at, last_show_id, high_show_id],
+                        )
+                        updated += cursor.rowcount
+                        cursor.execute(
+                            f'UPDATE {external_table} er SET imdb = m.rating, updated_at = %s '
+                            f'FROM {matched_table} m WHERE er.show_id = m.show_id '
+                            f'AND m.show_id > %s AND m.show_id <= %s '
+                            f'AND er.imdb IS DISTINCT FROM m.rating',
+                            [updated_at, last_show_id, high_show_id],
+                        )
+                        external_updated += cursor.rowcount
+
+                last_show_id = high_show_id
+                batch_no += 1
+                logger.info(
+                    'IMDb PostgreSQL update batch %s committed through show ID %s; '
+                    'updated=%s, ExternalRating=%s, elapsed=%.1f seconds.',
+                    batch_no,
+                    last_show_id,
+                    updated,
+                    external_updated,
+                    time.monotonic() - started,
+                )
+        finally:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    f'CREATE TEMP TABLE {stage_table} ('
-                    'imdb_id text PRIMARY KEY, rating double precision NOT NULL, '
-                    'votes integer NOT NULL) ON COMMIT DROP'
-                )
-                cursor.execute(
-                    f'CREATE TEMP TABLE {fallback_table} ('
-                    'show_id bigint PRIMARY KEY, imdb_id text NOT NULL) ON COMMIT DROP'
-                )
-
-            raw_connection = connection.connection
-            with raw_connection.cursor() as raw_cursor:
-                with raw_cursor.copy(
-                    f'COPY {stage_table} (imdb_id, rating, votes) FROM STDIN'
-                ) as copy:
-                    for row in self._rows(path):
-                        imdb_id = row.get('tconst')
-                        rating = self._parse_float(row.get('averageRating'))
-                        votes = self._parse_int(row.get('numVotes'))
-                        if not imdb_id or rating is None or votes is None:
-                            continue
-                        copy.write_row((imdb_id, rating, votes))
-                        processed += 1
-                        if processed % 250000 == 0:
-                            logger.info(
-                                'IMDb PostgreSQL COPY progress: %s rating rows received '
-                                '(%.1f rows/s).',
-                                processed,
-                                processed / max(time.monotonic() - started, 0.001),
-                            )
-
-                with raw_cursor.copy(
-                    f'COPY {fallback_table} (show_id, imdb_id) FROM STDIN'
-                ) as copy:
-                    for imdb_id, show_ids in imdb_url_map.items():
-                        for show_id in show_ids:
-                            copy.write_row((show_id, imdb_id))
-
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f'CREATE TEMP TABLE {matched_table} ON COMMIT DROP AS '
-                    f'SELECT s.id AS show_id, COALESCE(d.rating, f.rating) AS rating, '
-                    f'COALESCE(d.votes, f.votes) AS votes '
-                    f'FROM {show_table} s '
-                    f'LEFT JOIN {stage_table} d ON d.imdb_id = s.imdb_id '
-                    f'LEFT JOIN {fallback_table} fm ON fm.show_id = s.id '
-                    f'LEFT JOIN {stage_table} f ON f.imdb_id = fm.imdb_id '
-                    f'WHERE d.imdb_id IS NOT NULL OR f.imdb_id IS NOT NULL'
-                )
-                cursor.execute(f'CREATE UNIQUE INDEX ON {matched_table} (show_id)')
-                cursor.execute(
-                    f'SELECT count(*) FROM {show_table} s '
-                    f'JOIN {matched_table} m ON m.show_id = s.id '
-                    f'JOIN {fallback_table} fm ON fm.show_id = s.id '
-                    f'LEFT JOIN {stage_table} d ON d.imdb_id = s.imdb_id '
-                    f'WHERE d.imdb_id IS NULL'
-                )
-                url_fallback = cursor.fetchone()[0]
-
-                # Keep the legacy behavior that backfills an IMDb ID from its
-                # URL when no other title already owns that ID.
-                cursor.execute(
-                    f'UPDATE {show_table} s SET imdb_id = fm.imdb_id '
-                    f'FROM {fallback_table} fm '
-                    f'JOIN {stage_table} st ON st.imdb_id = fm.imdb_id '
-                    f'WHERE s.id = fm.show_id AND (s.imdb_id IS NULL OR s.imdb_id = \'\') '
-                    f'AND NOT EXISTS (SELECT 1 FROM {show_table} owner '
-                    f'WHERE owner.imdb_id = fm.imdb_id AND owner.id <> s.id)'
-                )
-                ids_backfilled = cursor.rowcount
-
-                cursor.execute(
-                    f'UPDATE {show_table} s SET imdb_rating = m.rating, '
-                    f'imdb_votes = m.votes, imdb_rating_available = TRUE, '
-                    f'imdb_rating_updated_at = %s FROM {matched_table} m '
-                    f'WHERE s.id = m.show_id',
-                    [updated_at],
-                )
-                updated = cursor.rowcount
-                cursor.execute(
-                    f'UPDATE {external_table} er SET imdb = m.rating, updated_at = %s '
-                    f'FROM {matched_table} m WHERE er.show_id = m.show_id '
-                    f'AND er.imdb IS DISTINCT FROM m.rating',
-                    [updated_at],
-                )
-                external_updated = cursor.rowcount
+                cursor.execute(f'DROP TABLE IF EXISTS {matched_table}')
+                cursor.execute(f'DROP TABLE IF EXISTS {fallback_table}')
+                cursor.execute(f'DROP TABLE IF EXISTS {stage_table}')
 
         logger.info(
             'IMDb PostgreSQL COPY completed: %s rows scanned, %s shows updated, '

@@ -24,6 +24,7 @@ data/
 *.db
 
 # Other
+.git/
 .DS_Store
 *.cache
 с
