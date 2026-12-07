@@ -1246,7 +1246,7 @@ def parse_tmdb_library_task(media_type: str = 'all', batch_size: int = 5000):
 @shared_task(time_limit=3600, soft_time_limit=3300)
 @single_instance_task(lock_name=RedisLock.ENRICH_TMDB_SHOWS, timeout=7200)
 @safe_execution
-def enrich_tmdb_shows_task(limit: int = 5000):
+def enrich_tmdb_shows_task(limit: int = 9000):
     # This is scheduled periodically; do not hold a worker while another
     # catalog writer finishes.  The next production window will retry it.
     rating_acquired = False

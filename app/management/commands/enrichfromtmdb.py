@@ -15,11 +15,13 @@ from app.services.tmdb_client import TMDBClient, create_tmdb_session, sync_show_
 
 logger = logging.getLogger(__name__)
 _tmdb_lookup_thread = local()
+TMDB_REQUESTS_PER_SECOND = 10
+TMDB_MARKER_UPDATE_BATCH_SIZE = 250
 
 
 class _RequestPacer:
-    def __init__(self, interval=0.2):
-        self.interval = interval
+    def __init__(self, interval=None):
+        self.interval = interval if interval is not None else 1 / TMDB_REQUESTS_PER_SECOND
         self.lock = Lock()
         self.next_request_at = 0.0
 
@@ -33,11 +35,11 @@ class _RequestPacer:
 
 
 class Command(LoggableBaseCommand):
-    # TMDB calls are I/O-bound and remain globally paced to five requests per
-    # second. A larger pool keeps that existing request budget occupied when
-    # API/proxy responses take several seconds; catalog writes stay serial.
+    # TMDB calls are I/O-bound. Ten requests per second stays well below the
+    # documented approximate ceiling and leaves room for other application
+    # traffic; catalog writes stay serial.
     LOOKUP_WORKERS = 64
-    LOOKUP_BATCH_SIZE = 100
+    LOOKUP_BATCH_SIZE = 250
 
     help = (
         'Enriches bare TMDB and IMDb-only shows with metadata, genres, countries, '
@@ -48,12 +50,12 @@ class Command(LoggableBaseCommand):
         parser.add_argument(
             '--limit',
             type=int,
-            default=5000,
+            default=9000,
             help='Maximum number of shows to enrich in one execution.',
         )
 
     def handle(self, *args, **options):
-        limit = options.get('limit', 5000)
+        limit = options.get('limit', 9000)
         logging.info(f'Starting TMDB enrichment task. Target limit: {limit}')
 
         genre_rows = Show.genres.through.objects.filter(show_id=OuterRef('pk'))
@@ -99,8 +101,16 @@ class Command(LoggableBaseCommand):
                         (updated_at, show_id, tmdb_id, imdb_id, show_type)
                     )
         if complete_tmdb_ids:
-            Show.objects.filter(id__in=complete_tmdb_ids).update(
-                tmdb_enrichment_checked_at=timezone.now()
+            marker_checked_at = timezone.now()
+            for start in range(0, len(complete_tmdb_ids), TMDB_MARKER_UPDATE_BATCH_SIZE):
+                Show.objects.filter(
+                    id__in=complete_tmdb_ids[
+                        start : start + TMDB_MARKER_UPDATE_BATCH_SIZE
+                    ]
+                ).update(tmdb_enrichment_checked_at=marker_checked_at)
+            logger.info(
+                'Marked %s complete TMDB shows checked in bounded ID batches.',
+                len(complete_tmdb_ids),
             )
         remaining_limit = max(0, limit - len(tmdb_candidates))
         imdb_candidates = []

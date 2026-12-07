@@ -533,10 +533,11 @@ if ENVIRONMENT == 'PROD':
             },
             'enrich_tmdb_shows': {
                 'task': 'app.tasks.enrich_tmdb_shows_task',
-                # Keep the worker busy on the backlog without raising the
-                # request pace. A one-hour expiry avoids stale duplicate runs
-                # if the shared worker is occupied by a long task.
+                # Fill more of the hourly window without approaching TMDB's
+                # approximate request ceiling. Expiry avoids stale duplicate
+                # runs when the shared worker is occupied by another task.
                 'schedule': crontab(minute=0),
+                'kwargs': {'limit': 9000},
                 'options': {'expires': 3500},
             },
         }
