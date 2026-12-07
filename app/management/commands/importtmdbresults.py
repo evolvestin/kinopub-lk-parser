@@ -184,26 +184,14 @@ class Command(LoggableBaseCommand):
         country_links = []
         duration_by_show = {}
         now = timezone.now()
-        update_fields = [
-            'tmdb_id',
-            'title',
-            'original_title',
-            'year',
-            'plot',
-            'tmdb_poster_path',
-            'status',
-            'type',
-            'imdb_url',
-            'tmdb_enrichment_checked_at',
-            'updated_at',
-        ]
-
         with transaction.atomic():
             updates = []
+            updates_by_fields = {}
             for record in records:
                 show = shows.get(int(record['show_id']))
                 if not show:
                     continue
+                fields_to_update = {'tmdb_enrichment_checked_at', 'updated_at'}
                 status = record['status']
                 if status == 'error':
                     continue
@@ -211,6 +199,7 @@ class Command(LoggableBaseCommand):
                 show.updated_at = now
                 if status == 'not_found':
                     updates.append(show)
+                    updates_by_fields.setdefault(tuple(sorted(fields_to_update)), []).append(show)
                     continue
 
                 details = record.get('details') or {}
@@ -227,7 +216,9 @@ class Command(LoggableBaseCommand):
                     owner_id = tmdb_owners.get(tmdb_identity)
                     reserved_owner = reserved_tmdb_ids.get(tmdb_identity)
                     if owner_id in (None, show.id) and reserved_owner in (None, show.id):
-                        show.tmdb_id = resolved_tmdb_id
+                        if show.tmdb_id != resolved_tmdb_id:
+                            show.tmdb_id = resolved_tmdb_id
+                            fields_to_update.add('tmdb_id')
                         reserved_tmdb_ids[tmdb_identity] = show.id
                     else:
                         tmdb_conflicts.append(
@@ -238,24 +229,38 @@ class Command(LoggableBaseCommand):
                 imdb_id = external_ids.get('imdb_id') or record.get('source_imdb_id')
                 if imdb_id and not show.imdb_url:
                     show.imdb_url = f'https://www.imdb.com/title/{imdb_id}/'
+                    fields_to_update.add('imdb_url')
 
                 title = details.get('title') or details.get('name')
                 original_title = details.get('original_title') or details.get('original_name')
-                if title:
+                if title and show.title != title:
                     show.title = title
-                if original_title:
+                    fields_to_update.add('title')
+                if original_title and show.original_title != original_title:
                     show.original_title = original_title
+                    fields_to_update.add('original_title')
                 date_str = details.get('release_date') or details.get('first_air_date')
                 if date_str and len(date_str) >= 4 and date_str[:4].isdigit():
-                    show.year = int(date_str[:4])
-                if details.get('overview'):
+                    year = int(date_str[:4])
+                    if show.year != year:
+                        show.year = year
+                        fields_to_update.add('year')
+                if details.get('overview') and show.plot != details['overview']:
                     show.plot = details['overview']
-                if details.get('poster_path'):
+                    fields_to_update.add('plot')
+                if details.get('poster_path') and show.tmdb_poster_path != details['poster_path']:
                     show.tmdb_poster_path = details['poster_path']
+                    fields_to_update.add('tmdb_poster_path')
                 if details.get('status'):
-                    show.status = TMDB_STATUS_MAPPING.get(details['status'], details['status'])
-                show.type = resolved_type
+                    status = TMDB_STATUS_MAPPING.get(details['status'], details['status'])
+                    if show.status != status:
+                        show.status = status
+                        fields_to_update.add('status')
+                if show.type != resolved_type:
+                    show.type = resolved_type
+                    fields_to_update.add('type')
                 updates.append(show)
+                updates_by_fields.setdefault(tuple(sorted(fields_to_update)), []).append(show)
 
                 for item in details.get('genres') or []:
                     if item.get('name'):
@@ -282,7 +287,12 @@ class Command(LoggableBaseCommand):
                 }
 
             if updates:
-                Show.objects.bulk_update(updates, update_fields, batch_size=batch_size)
+                for update_fields, grouped_updates in updates_by_fields.items():
+                    Show.objects.bulk_update(
+                        grouped_updates,
+                        update_fields,
+                        batch_size=batch_size,
+                    )
 
             if genre_names:
                 Genre.objects.bulk_create(
