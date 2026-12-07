@@ -88,6 +88,22 @@ class ImportTmdbResultsTests(TestCase):
         normalized_country = normalize_country_name('United States')
         self.assertEqual(Country.objects.filter(name=normalized_country).count(), 1)
 
+    def test_skip_credits_preserves_title_metadata_import(self):
+        show = self._show()
+
+        Command()._apply_chunk(
+            [self._record(show)],
+            batch_size=100,
+            dry_run=False,
+            skip_credits=True,
+        )
+
+        show.refresh_from_db()
+        self.assertEqual(show.title, 'After')
+        self.assertEqual(show.tmdb_poster_path, '/poster.jpg')
+        self.assertEqual(ShowCrew.objects.filter(show=show).count(), 0)
+        self.assertEqual(Person.objects.filter(tmdb_id__in=[555, 556]).count(), 0)
+
     def test_tmdb_id_conflict_keeps_existing_owner_and_marks_result_checked(self):
         Show.objects.create(tmdb_id=321, imdb_id='tt7654321', title='Other', type='Movie')
         show = self._show()

@@ -28,6 +28,11 @@ class Command(LoggableBaseCommand):
         parser.add_argument('--input-dir', required=True, type=Path)
         parser.add_argument('--batch-size', type=int, default=500)
         parser.add_argument('--max-chunks', type=int, default=0)
+        parser.add_argument(
+            '--skip-credits',
+            action='store_true',
+            help='Import title metadata without updating person and crew records.',
+        )
         parser.add_argument('--dry-run', action='store_true')
 
     def handle(self, *args, **options):
@@ -71,7 +76,12 @@ class Command(LoggableBaseCommand):
                     'resume the fetch before importing this chunk.'
                 )
 
-            counts = self._apply_chunk(records, batch_size, dry_run=options['dry_run'])
+            counts = self._apply_chunk(
+                records,
+                batch_size,
+                dry_run=options['dry_run'],
+                skip_credits=options['skip_credits'],
+            )
             for key, value in counts.items():
                 totals[key] += value
             totals['chunks'] += 1
@@ -147,7 +157,7 @@ class Command(LoggableBaseCommand):
                 records.append(record)
         return records
 
-    def _apply_chunk(self, records, batch_size, *, dry_run):
+    def _apply_chunk(self, records, batch_size, *, dry_run, skip_credits=False):
         show_ids = [int(record['show_id']) for record in records]
         shows = Show.objects.in_bulk(show_ids)
         found_records = [record for record in records if record['status'] == 'found']
@@ -314,11 +324,12 @@ class Command(LoggableBaseCommand):
                     ignore_conflicts=True,
                 )
 
-            self._apply_credits(
-                [record for record in found_records if int(record['show_id']) in shows],
-                batch_size,
-                now,
-            )
+            if not skip_credits:
+                self._apply_credits(
+                    [record for record in found_records if int(record['show_id']) in shows],
+                    batch_size,
+                    now,
+                )
 
             if duration_by_show:
                 existing_durations = {
