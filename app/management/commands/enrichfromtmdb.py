@@ -34,9 +34,9 @@ class _RequestPacer:
 
 class Command(LoggableBaseCommand):
     # TMDB calls are I/O-bound and remain globally paced to five requests per
-    # second. More waiting threads keep that existing request budget occupied
-    # when the API/proxy has long response latency; catalog writes stay serial.
-    LOOKUP_WORKERS = 16
+    # second. A larger pool keeps that existing request budget occupied when
+    # API/proxy responses take several seconds; catalog writes stay serial.
+    LOOKUP_WORKERS = 64
     LOOKUP_BATCH_SIZE = 100
 
     help = (
