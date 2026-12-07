@@ -533,10 +533,11 @@ if ENVIRONMENT == 'PROD':
             },
             'enrich_tmdb_shows': {
                 'task': 'app.tasks.enrich_tmdb_shows_task',
-                # Production runs commonly consume the full 55-minute soft
-                # limit. Five deliberately separated windows prevent hourly
-                # self-overlap and leave room for the other catalog writers.
-                'schedule': crontab(minute=0, hour='1,3,6,9,13'),
+                # Keep the worker busy on the backlog without raising the
+                # request pace. A one-hour expiry avoids stale duplicate runs
+                # if the shared worker is occupied by a long task.
+                'schedule': crontab(minute=0),
+                'options': {'expires': 3500},
             },
         }
     )

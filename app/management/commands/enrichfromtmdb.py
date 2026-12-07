@@ -63,22 +63,12 @@ class Command(LoggableBaseCommand):
             | Q(has_genres=False)
             | Q(has_countries=False)
             | Q(has_crew=False)
+            | Q(tmdb_poster_path__isnull=True)
+            | Q(tmdb_poster_path='')
         )
         candidate_fields = ('updated_at', 'id', 'tmdb_id', 'imdb_id', 'type')
-        imdb_candidates = list(
-            Show.objects.filter(
-                tmdb_enrichment_checked_at__isnull=True,
-                tmdb_id__isnull=True,
-                imdb_id__isnull=False,
-                kinopub_id__isnull=True,
-            )
-            .exclude(imdb_id='')
-            .order_by('updated_at', 'id')
-            .values_list(*candidate_fields)[:limit]
-        )
-        remaining_limit = max(0, limit - len(imdb_candidates))
         tmdb_candidates = []
-        if remaining_limit:
+        if limit > 0:
             tmdb_candidates = list(
                 Show.objects.filter(tmdb_enrichment_checked_at__isnull=True)
                 .filter(tmdb_id__isnull=False)
@@ -89,14 +79,27 @@ class Command(LoggableBaseCommand):
                 )
                 .filter(incomplete_metadata)
                 .order_by('updated_at', 'id')
+                .values_list(*candidate_fields)[:limit]
+            )
+        remaining_limit = max(0, limit - len(tmdb_candidates))
+        imdb_candidates = []
+        if remaining_limit:
+            imdb_candidates = list(
+                Show.objects.filter(
+                    tmdb_enrichment_checked_at__isnull=True,
+                    tmdb_id__isnull=True,
+                    imdb_id__isnull=False,
+                    kinopub_id__isnull=True,
+                )
+                .exclude(imdb_id='')
+                .order_by('updated_at', 'id')
                 .values_list(*candidate_fields)[:remaining_limit]
             )
         candidates = [
             (show_id, tmdb_id, imdb_id, show_type)
-            for _, show_id, tmdb_id, imdb_id, show_type in sorted(
-                tmdb_candidates + imdb_candidates,
-                key=lambda row: (row[0], row[1]),
-            )[:limit]
+            for _, show_id, tmdb_id, imdb_id, show_type in (
+                tmdb_candidates + imdb_candidates
+            )
         ]
 
         if not candidates:

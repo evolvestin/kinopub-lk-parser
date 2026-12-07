@@ -7,7 +7,7 @@ from django.core.management import call_command
 from django.test import TestCase
 
 from app.management.commands.enrichfromtmdb import Command
-from app.models import Show
+from app.models import Country, Genre, Person, Show, ShowCrew
 
 
 class EnrichFromTmdbTests(TestCase):
@@ -119,3 +119,35 @@ class EnrichFromTmdbTests(TestCase):
         )
         self.assertIsNone(kwargs['tmdb_details'])
         self.assertTrue(kwargs['tmdb_details_performed'])
+
+    @patch('app.management.commands.enrichfromtmdb.sync_show_from_tmdb', return_value=None)
+    @patch.object(Command, '_fetch_tmdb_details', return_value={'id': 321})
+    def test_prioritizes_posterless_tmdb_show_over_older_imdb_only_backlog(
+        self, _fetch_details, sync_show_from_tmdb
+    ):
+        imdb_only = Show.objects.create(
+            imdb_id='tt1234567',
+            title='Older IMDb only',
+            original_title='Older IMDb only',
+            type='Movie',
+        )
+        tmdb_show = Show.objects.create(
+            tmdb_id=321,
+            title='Posterless',
+            original_title='Posterless',
+            type='Movie',
+            year=2020,
+            plot='Complete metadata except poster',
+        )
+        genre = Genre.objects.create(name='Drama')
+        country = Country.objects.create(name='France')
+        person = Person.objects.create(name='Director')
+        tmdb_show.genres.add(genre)
+        tmdb_show.countries.add(country)
+        ShowCrew.objects.create(show=tmdb_show, person=person, profession='Director')
+        call_command('enrichfromtmdb', limit=1)
+
+        sync_show_from_tmdb.assert_called_once()
+        self.assertEqual(sync_show_from_tmdb.call_args.kwargs['show_id'], tmdb_show.id)
+        imdb_only.refresh_from_db()
+        self.assertIsNone(imdb_only.tmdb_enrichment_checked_at)
