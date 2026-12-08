@@ -535,9 +535,9 @@ if ENVIRONMENT == 'PROD':
             },
             'enrich_tmdb_shows': {
                 'task': 'app.tasks.enrich_tmdb_shows_task',
-                # Run twice per hour while the backlog is active. Expiry
-                # prevents missed windows from piling up behind a busy worker.
-                'schedule': crontab(minute='*/30'),
+                # Run hourly while the backlog is active. Expiry prevents
+                # missed windows from piling up behind a busy worker.
+                'schedule': crontab(minute=0),
                 'kwargs': {'limit': 9000},
                 'options': {'expires': 1700},
             },
