@@ -403,12 +403,7 @@ class Command(LoggableBaseCommand):
                             copy.write_row((imdb_id, rating, votes))
                             processed += 1
                             if processed % 250000 == 0:
-                                logger.info(
-                                    'IMDb PostgreSQL COPY progress: %s rating rows received '
-                                    '(%.1f rows/s).',
-                                    processed,
-                                    processed / max(time.monotonic() - started, 0.001),
-                                )
+                                self._write_postgres_copy_progress(processed, started)
 
                     with raw_cursor.copy(
                         f'COPY {fallback_table} (show_id, imdb_id) FROM STDIN'
@@ -522,6 +517,16 @@ class Command(LoggableBaseCommand):
             'ids_backfilled': ids_backfilled,
             'external_updated': external_updated,
         }
+
+    def _write_postgres_copy_progress(self, processed, started):
+        elapsed = max(time.monotonic() - started, 0.001)
+        # Do not use the database-backed logger while COPY is running on this
+        # connection. It would issue an ORM INSERT on the same connection and
+        # abort this transaction.
+        self.stdout.write(
+            'IMDb PostgreSQL COPY progress: '
+            f'{processed} rating rows received ({processed / elapsed:.1f} rows/s).'
+        )
 
     @classmethod
     def _save_rating_batch(cls, rows, imdb_url_map, updated_at=None):

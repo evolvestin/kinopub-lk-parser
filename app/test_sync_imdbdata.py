@@ -1,6 +1,7 @@
 import gzip
 import tempfile
 from datetime import datetime, timezone
+from io import StringIO
 from unittest import skipUnless
 from unittest.mock import patch
 
@@ -12,6 +13,19 @@ from app.models import ExternalRating, Show
 
 
 class ImdbSyncHelperTests(SimpleTestCase):
+    def test_postgres_copy_progress_uses_stdout_not_database_logger(self):
+        command = Command()
+        command.stdout = StringIO()
+
+        with patch('app.management.commands.syncimdbdata.logger.info') as log_info, patch(
+            'app.management.commands.syncimdbdata.time.monotonic', return_value=5.0
+        ):
+            command._write_postgres_copy_progress(250000, 0.0)
+
+        self.assertIn('250000 rating rows received', command.stdout.getvalue())
+        self.assertIn('(50000.0 rows/s)', command.stdout.getvalue())
+        log_info.assert_not_called()
+
     def test_extract_imdb_id_from_http_url(self):
         self.assertEqual(
             Command._extract_imdb_id('http://www.imdb.com/title/tt0077806'),
