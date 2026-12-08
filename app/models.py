@@ -507,7 +507,7 @@ class Show(BaseModel):
         blank=True,
         db_index=True,
         verbose_name='IMDb rating updated at',
-        help_text='The last time the official IMDb ratings dataset updated this title.',
+        help_text='The last time this title\'s IMDb rating, vote count, or availability changed.',
     )
     imdb_rating_available = models.BooleanField(
         default=False,
@@ -866,6 +866,14 @@ class LogEntry(BaseModel):
                 fields=['-created_at'],
                 name='idx_log_error_created',
                 condition=Q(level__in=['ERROR', 'CRITICAL']),
+            ),
+            models.Index(
+                fields=['-created_at'],
+                name='idx_log_imdb_sync',
+                condition=Q(
+                    module='syncimdbdata',
+                    level='INFO',
+                ),
             ),
         ]
 

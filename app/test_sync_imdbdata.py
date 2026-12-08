@@ -127,7 +127,7 @@ class ImdbPostgresBulkRatingImportTests(TestCase):
         self.assertEqual((direct_external.imdb, fallback_external.imdb), (8.2, 7.4))
         self.assertEqual(result['updated'], 2)
         self.assertEqual(result['url_fallback'], 1)
-        self.assertEqual(repeat_result['updated'], 2)
+        self.assertEqual(repeat_result['updated'], 0)
         self.assertFalse(
             ShowMetricSummaryDirty.objects.filter(
                 show_id__in=[direct.id, fallback.id]

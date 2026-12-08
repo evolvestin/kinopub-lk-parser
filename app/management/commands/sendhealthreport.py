@@ -25,6 +25,7 @@ from app.models import (
     WebAppAnalyticsEvent,
     ViewHistory,
 )
+from app.services.imdb_sync import get_latest_imdb_sync_at
 from app.services.metrics import (
     calculate_duplicate_photo_urls_metric,
     calculate_missing_country_meta_metric,
@@ -225,14 +226,7 @@ class Command(LoggableBaseCommand):
             'Рейтинги KP',
             False,
         )
-        _check_delay(
-            _get_latest_dt(
-                Show.objects.filter(imdb_rating_updated_at__isnull=False),
-                'imdb_rating_updated_at',
-            ),
-            48,
-            'Рейтинги IMDb',
-        )
+        _check_delay(get_latest_imdb_sync_at(), 48, 'Рейтинги IMDb')
         _check_delay(
             _get_latest_dt(ShowDuration.objects.all(), 'updated_at'), 24, 'Хронометраж', False
         )

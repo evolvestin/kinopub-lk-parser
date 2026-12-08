@@ -40,6 +40,7 @@ from app.models import (
     ViewHistory,
     ViewUser,
 )
+from app.services.imdb_sync import get_latest_imdb_sync_at
 from app.services.person_metric_summary import (
     get_person_metric_summary_data,
     person_metric_summary_ready,
@@ -444,12 +445,7 @@ def calculate_system_status_snapshot() -> dict:
         .values_list('poiskkino_updated_at', flat=True)
         .first()
     )
-    ratings_imdb_latest = (
-        Show.objects.filter(imdb_rating_updated_at__isnull=False)
-        .order_by('-imdb_rating_updated_at')
-        .values_list('imdb_rating_updated_at', flat=True)
-        .first()
-    )
+    ratings_imdb_latest = get_latest_imdb_sync_at()
     parser_run_latest = (
         LogEntry.objects.filter(message__contains='Parser session finished')
         .order_by('-created_at')

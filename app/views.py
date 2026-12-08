@@ -53,6 +53,7 @@ from app.models import (
     WishlistFolder,
     WishlistItem,
 )
+from app.services.imdb_sync import get_latest_imdb_sync_at
 from app.services.metrics import (
     DUPLICATE_PHOTO_MEMBER_PAGE_SIZE,
     PERSON_DETAIL_CACHE_TIMEOUT,
@@ -2034,6 +2035,7 @@ def webapp_get_show_full(request, show_id):
             if uid in grouped_ratings:
                 user_ratings_details.append(grouped_ratings[uid])
 
+        latest_imdb_sync_at = get_latest_imdb_sync_at()
         data = {
             'id': show.id,
             'title': show.title,
@@ -2055,7 +2057,10 @@ def webapp_get_show_full(request, show_id):
             'poiskkino_updated_at': show.poiskkino_updated_at.strftime('%Y-%m-%d %H:%M:%S')
             if show.poiskkino_updated_at
             else None,
-            'imdb_rating_updated_at': show.imdb_rating_updated_at.strftime('%Y-%m-%d %H:%M:%S')
+            'imdb_rating_updated_at': latest_imdb_sync_at.strftime('%Y-%m-%d %H:%M:%S')
+            if latest_imdb_sync_at
+            else None,
+            'imdb_rating_changed_at': show.imdb_rating_updated_at.strftime('%Y-%m-%d %H:%M:%S')
             if show.imdb_rating_updated_at
             else None,
             'internal_rating': internal_rating,

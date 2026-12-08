@@ -185,13 +185,17 @@ class ImdbRatingTimestampTests(TestCase):
             imdb_rating_updated_at=sync_started_at,
         )
 
-        updated = ImdbCommand._mark_stale_imdb_rating_availability(sync_started_at)
+        updated = ImdbCommand._mark_stale_imdb_rating_availability(
+            sync_started_at, matched_show_ids={refreshed.id}
+        )
 
         self.assertEqual(updated, 1)
         stale.refresh_from_db()
         refreshed.refresh_from_db()
         self.assertFalse(stale.imdb_rating_available)
+        self.assertEqual(stale.imdb_rating_updated_at, sync_started_at)
         self.assertTrue(refreshed.imdb_rating_available)
+        self.assertEqual(refreshed.imdb_rating_updated_at, sync_started_at)
 
     def test_rating_batch_skips_unchanged_external_rating_rows(self):
         show = Show.objects.create(
@@ -214,6 +218,25 @@ class ImdbRatingTimestampTests(TestCase):
         external.refresh_from_db()
         self.assertEqual(external.imdb, 8.4)
         self.assertEqual(external.updated_at, old_updated_at)
+
+    def test_unchanged_imdb_values_keep_the_original_change_timestamp(self):
+        changed_at = timezone.now() - timedelta(days=3)
+        show = Show.objects.create(
+            title='IMDb unchanged values test',
+            original_title='IMDb unchanged values test',
+            type='Movie',
+            imdb_id='tt12345678',
+            imdb_rating=8.4,
+            imdb_votes=1234,
+            imdb_rating_available=True,
+            imdb_rating_updated_at=changed_at,
+        )
+
+        result = ImdbCommand._save_rating_batch([('tt12345678', 8.4, 1234)], {})
+
+        show.refresh_from_db()
+        self.assertEqual(result['updated'], 0)
+        self.assertEqual(show.imdb_rating_updated_at, changed_at)
 
 
 class PoiskkinoRefreshSelectionTests(TestCase):

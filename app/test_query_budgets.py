@@ -8,7 +8,7 @@ from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from app.models import Country, Genre, Show, UserRating, ViewHistory, ViewUser, ViewUserGroup
+from app.models import Country, Genre, LogEntry, Show, UserRating, ViewHistory, ViewUser, ViewUserGroup
 from app.services.metrics import calculate_missing_country_meta_metric, get_missing_country_meta_list
 from app.services.stats_calculator import generate_group_stats
 from app.views import (
@@ -128,6 +128,11 @@ class QueryBudgetTests(TestCase):
         self.show.poiskkino_updated_at = kp_updated_at
         self.show.imdb_rating_updated_at = imdb_updated_at
         self.show.save(update_fields=['poiskkino_updated_at', 'imdb_rating_updated_at'])
+        LogEntry.objects.create(
+            level='INFO', module='syncimdbdata',
+            message='IMDb sync complete: basics=1, ratings=1',
+        )
+        marker = LogEntry.objects.latest('created_at')
 
         show = Show.objects.prefetch_related('genres', 'countries', 'ratings__user').get(
             pk=self.show.pk
@@ -141,7 +146,10 @@ class QueryBudgetTests(TestCase):
             data['poiskkino_updated_at'], kp_updated_at.strftime('%Y-%m-%d %H:%M:%S')
         )
         self.assertEqual(
-            data['imdb_rating_updated_at'], imdb_updated_at.strftime('%Y-%m-%d %H:%M:%S')
+            data['imdb_rating_updated_at'], marker.created_at.strftime('%Y-%m-%d %H:%M:%S')
+        )
+        self.assertEqual(
+            data['imdb_rating_changed_at'], imdb_updated_at.strftime('%Y-%m-%d %H:%M:%S')
         )
 
     def test_country_metadata_metrics_do_not_query_once_per_alias(self):

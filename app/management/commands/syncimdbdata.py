@@ -126,27 +126,34 @@ class Command(LoggableBaseCommand):
                 time.monotonic() - phase_started,
             )
             phase_started = time.monotonic()
-            unavailable = self._mark_stale_imdb_rating_availability(rating_sync_started_at)
+            unavailable = rating_stats.get('unavailable')
+            if unavailable is None:
+                unavailable = self._mark_stale_imdb_rating_availability(
+                    rating_sync_started_at, rating_stats.get('matched_show_ids', ())
+                )
             logger.info(
                 'Marked %s stale IMDb ratings unavailable in %.1f seconds.',
                 unavailable,
                 time.monotonic() - phase_started,
             )
-            logger.info(
-                'IMDb sync complete: basics=%s, new=%s, ratings=%s, URL fallbacks=%s, '
-                'IDs backfilled=%s, external rows=%s.',
-                basics_stats['processed'],
-                basics_stats['created'],
-                rating_stats['updated'],
-                rating_stats['url_fallback'],
-                rating_stats['ids_backfilled'],
-                rating_stats['external_updated'],
-            )
-            logger.info('IMDb sync finished in %.1f seconds.', time.monotonic() - task_started)
         finally:
             for path in paths.values():
                 if path and os.path.exists(path):
                     os.remove(path)
+
+        # This indexed marker is written after every data phase and cleanup
+        # succeeded, so it represents a completed ratings sync for the UI.
+        logger.info(
+            'IMDb sync complete: basics=%s, new=%s, ratings=%s, URL fallbacks=%s, '
+            'IDs backfilled=%s, external rows=%s.',
+            basics_stats['processed'],
+            basics_stats['created'],
+            rating_stats['updated'],
+            rating_stats['url_fallback'],
+            rating_stats['ids_backfilled'],
+            rating_stats['external_updated'],
+        )
+        logger.info('IMDb sync finished in %.1f seconds.', time.monotonic() - task_started)
 
     def _download_dataset(self, filename):
         base_url = settings.IMDB_DATASET_BASE_URL.rstrip('/')
@@ -311,6 +318,7 @@ class Command(LoggableBaseCommand):
         url_fallback = 0
         ids_backfilled = 0
         external_updated = 0
+        matched_show_ids = set()
 
         for row in self._rows(path):
             imdb_id = row.get('tconst')
@@ -328,6 +336,7 @@ class Command(LoggableBaseCommand):
                 url_fallback += counts['url_fallback']
                 ids_backfilled += counts['ids_backfilled']
                 external_updated += counts['external_updated']
+                matched_show_ids.update(counts['matched_show_ids'])
                 rating_rows.clear()
                 logger.info(
                     'IMDb ratings progress: %s rows scanned, %s shows updated; '
@@ -345,6 +354,7 @@ class Command(LoggableBaseCommand):
             url_fallback += counts['url_fallback']
             ids_backfilled += counts['ids_backfilled']
             external_updated += counts['external_updated']
+            matched_show_ids.update(counts['matched_show_ids'])
             logger.info(
                 'IMDb ratings final batch: %s rows; batch took %.1f seconds, total %.1f seconds.',
                 len(rating_rows),
@@ -357,6 +367,7 @@ class Command(LoggableBaseCommand):
             'url_fallback': url_fallback,
             'ids_backfilled': ids_backfilled,
             'external_updated': external_updated,
+            'matched_show_ids': matched_show_ids,
         }
 
     def _process_ratings_postgres(self, path, imdb_url_map, updated_at=None):
@@ -472,23 +483,22 @@ class Command(LoggableBaseCommand):
                         )
                         ids_backfilled += cursor.rowcount
 
-                        # Refresh votes and source freshness for every matched title
-                        # without invoking the metric-summary trigger. That trigger fires
-                        # on imdb_rating/imdb_rating_available and performs per-row writes.
+                        # Stamp the title only when its IMDb data changed. Keep
+                        # metric-triggering fields in the next statement.
                         cursor.execute(
                             f'UPDATE {show_table} s SET imdb_votes = m.votes, '
                             f'imdb_rating_updated_at = %s FROM {matched_table} m '
                             f'WHERE s.id = m.show_id AND s.id > %s AND s.id <= %s '
                             f'AND m.show_id > %s AND m.show_id <= %s '
                             f'AND (s.imdb_votes IS DISTINCT FROM m.votes '
-                            f'OR s.imdb_rating_updated_at IS DISTINCT FROM %s)',
+                            f'OR s.imdb_rating IS DISTINCT FROM m.rating '
+                            f'OR s.imdb_rating_available IS DISTINCT FROM TRUE)',
                             [
                                 updated_at,
                                 last_show_id,
                                 high_show_id,
                                 last_show_id,
                                 high_show_id,
-                                updated_at,
                             ],
                         )
                         updated += cursor.rowcount
@@ -525,6 +535,18 @@ class Command(LoggableBaseCommand):
                     external_updated,
                     time.monotonic() - started,
                 )
+
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        f'UPDATE {show_table} s SET imdb_rating_available = FALSE, '
+                        f'imdb_rating_updated_at = %s '
+                        f'WHERE s.imdb_rating_available IS TRUE '
+                        f'AND NOT EXISTS (SELECT 1 FROM {matched_table} m '
+                        f'WHERE m.show_id = s.id)',
+                        [updated_at],
+                    )
+                    unavailable = cursor.rowcount
         finally:
             with connection.cursor() as cursor:
                 cursor.execute(f'DROP TABLE IF EXISTS {matched_table}')
@@ -545,6 +567,7 @@ class Command(LoggableBaseCommand):
             'url_fallback': url_fallback,
             'ids_backfilled': ids_backfilled,
             'external_updated': external_updated,
+            'unavailable': unavailable,
         }
 
     def _write_postgres_copy_progress(self, processed, started):
@@ -576,12 +599,17 @@ class Command(LoggableBaseCommand):
             )
         )
         if not shows:
-            return {'updated': 0, 'url_fallback': 0, 'ids_backfilled': 0, 'external_updated': 0}
+            return {
+                'updated': 0, 'url_fallback': 0, 'ids_backfilled': 0,
+                'external_updated': 0, 'matched_show_ids': set(),
+            }
 
         owned_ids = {show.imdb_id for show in shows if show.imdb_id in values}
         url_fallback = 0
         ids_backfilled = 0
         shows_to_update = []
+        matched_shows = []
+        matched_show_ids = set()
         shows_with_backfilled_ids = []
         shows_with_availability_to_update = []
 
@@ -596,19 +624,28 @@ class Command(LoggableBaseCommand):
             if direct_value is None:
                 url_fallback += 1
 
+            rating_changed = show.imdb_rating != value[0]
+            votes_changed = show.imdb_votes != value[1]
+            availability_changed = not show.imdb_rating_available
             show.imdb_rating, show.imdb_votes = value
             if not show.imdb_rating_available:
                 shows_with_availability_to_update.append(show.id)
             show.imdb_rating_available = True
+            matched_shows.append(show)
+            matched_show_ids.add(show.id)
             if not show.imdb_id and url_imdb_id and url_imdb_id not in owned_ids:
                 show.imdb_id = url_imdb_id
                 owned_ids.add(url_imdb_id)
                 ids_backfilled += 1
                 shows_with_backfilled_ids.append(show)
-            shows_to_update.append(show)
+            if rating_changed or votes_changed or availability_changed:
+                shows_to_update.append(show)
 
-        if not shows_to_update:
-            return {'updated': 0, 'url_fallback': 0, 'ids_backfilled': 0, 'external_updated': 0}
+        if not matched_shows:
+            return {
+                'updated': 0, 'url_fallback': 0, 'ids_backfilled': 0,
+                'external_updated': 0, 'matched_show_ids': matched_show_ids,
+            }
 
         updated_at = updated_at or timezone.now()
         for show in shows_to_update:
@@ -640,7 +677,7 @@ class Command(LoggableBaseCommand):
                 imdb_rating_available=False,
             ).update(imdb_rating_available=True)
 
-        show_id_to_rating = {show.id: show.imdb_rating for show in shows_to_update}
+        show_id_to_rating = {show.id: show.imdb_rating for show in matched_shows}
         external_rows = list(
             ExternalRating.objects.filter(show_id__in=show_id_to_rating).only(
                 'id', 'show_id', 'imdb', 'updated_at'
@@ -665,15 +702,32 @@ class Command(LoggableBaseCommand):
             'updated': len(shows_to_update),
             'url_fallback': url_fallback,
             'ids_backfilled': ids_backfilled,
-            'external_updated': len(external_rows),
+            'external_updated': len(external_rows_to_update),
+            'matched_show_ids': matched_show_ids,
         }
 
     @staticmethod
-    def _mark_stale_imdb_rating_availability(sync_started_at):
-        return Show.objects.filter(imdb_rating_available=True).filter(
-            Q(imdb_rating_updated_at__isnull=True)
-            | Q(imdb_rating_updated_at__lt=sync_started_at)
-        ).update(imdb_rating_available=False)
+    def _mark_stale_imdb_rating_availability(sync_started_at, matched_show_ids=()):
+        updated = 0
+        last_id = 0
+        matched_show_ids = set(matched_show_ids)
+        while True:
+            available_ids = list(
+                Show.objects.filter(imdb_rating_available=True, id__gt=last_id)
+                .order_by('id')
+                .values_list('id', flat=True)[:10000]
+            )
+            if not available_ids:
+                return updated
+            last_id = available_ids[-1]
+            stale_ids = [show_id for show_id in available_ids if show_id not in matched_show_ids]
+            if stale_ids:
+                updated += Show.objects.filter(
+                    id__in=stale_ids, imdb_rating_available=True
+                ).update(
+                    imdb_rating_available=False,
+                    imdb_rating_updated_at=sync_started_at,
+                )
 
     @staticmethod
     def _clean_text(value):
