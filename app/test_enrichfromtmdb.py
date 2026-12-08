@@ -183,4 +183,6 @@ class EnrichFromTmdbTests(TestCase):
         self.assertEqual(sync_show_from_tmdb.call_args.kwargs['show_id'], imdb_only.id)
         _fetch_imdb_lookup.assert_called_once_with('tt7654321', ANY)
         complete.refresh_from_db()
-        self.assertIsNotNone(complete.tmdb_enrichment_checked_at)
+        self.assertIsNone(complete.tmdb_enrichment_checked_at)
+        imdb_only.refresh_from_db()
+        self.assertIsNotNone(imdb_only.tmdb_enrichment_checked_at)

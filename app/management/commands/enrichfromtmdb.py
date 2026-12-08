@@ -13,12 +13,8 @@ from app.management.base import LoggableBaseCommand
 from app.models import Show, ShowCrew
 from app.services.tmdb_client import TMDBClient, create_tmdb_session, sync_show_from_tmdb
 
-logger = logging.getLogger(__name__)
 _tmdb_lookup_thread = local()
 TMDB_REQUESTS_PER_SECOND = 15
-# The candidate window is capped at 9,000 rows, so a 5,000-ID update keeps
-# parameter counts bounded without issuing dozens of tiny UPDATE statements.
-TMDB_MARKER_UPDATE_BATCH_SIZE = 5000
 
 
 class _RequestPacer:
@@ -64,18 +60,9 @@ class Command(LoggableBaseCommand):
         country_rows = Show.countries.through.objects.filter(show_id=OuterRef('pk'))
         crew_rows = ShowCrew.objects.filter(show_id=OuterRef('pk'))
         candidate_fields = ('updated_at', 'id', 'tmdb_id', 'imdb_id', 'type')
-        tmdb_check_fields = candidate_fields + (
-            'plot',
-            'year',
-            'tmdb_poster_path',
-            'has_genres',
-            'has_countries',
-            'has_crew',
-        )
         tmdb_candidates = []
-        complete_tmdb_ids = []
         if limit > 0:
-            unchecked_tmdb_rows = list(
+            tmdb_candidates = list(
                 Show.objects.filter(tmdb_enrichment_checked_at__isnull=True)
                 .filter(tmdb_id__isnull=False)
                 .annotate(
@@ -83,36 +70,18 @@ class Command(LoggableBaseCommand):
                     has_countries=Exists(country_rows),
                     has_crew=Exists(crew_rows),
                 )
+                .filter(
+                    Q(plot__isnull=True)
+                    | Q(plot='')
+                    | Q(year__isnull=True)
+                    | Q(tmdb_poster_path__isnull=True)
+                    | Q(tmdb_poster_path='')
+                    | Q(has_genres=False)
+                    | Q(has_countries=False)
+                    | Q(has_crew=False)
+                )
                 .order_by('updated_at', 'id')
-                .values_list(*tmdb_check_fields)[:limit]
-            )
-            for row in unchecked_tmdb_rows:
-                updated_at, show_id, tmdb_id, imdb_id, show_type = row[:5]
-                plot, year, poster_path, has_genres, has_countries, has_crew = row[5:]
-                if (
-                    plot
-                    and year is not None
-                    and poster_path
-                    and has_genres
-                    and has_countries
-                    and has_crew
-                ):
-                    complete_tmdb_ids.append(show_id)
-                else:
-                    tmdb_candidates.append(
-                        (updated_at, show_id, tmdb_id, imdb_id, show_type)
-                    )
-        if complete_tmdb_ids:
-            marker_checked_at = timezone.now()
-            for start in range(0, len(complete_tmdb_ids), TMDB_MARKER_UPDATE_BATCH_SIZE):
-                Show.objects.filter(
-                    id__in=complete_tmdb_ids[
-                        start : start + TMDB_MARKER_UPDATE_BATCH_SIZE
-                    ]
-                ).update(tmdb_enrichment_checked_at=marker_checked_at)
-            logger.info(
-                'Marked %s complete TMDB shows checked in bounded ID batches.',
-                len(complete_tmdb_ids),
+                .values_list(*candidate_fields)[:limit]
             )
         remaining_limit = max(0, limit - len(tmdb_candidates))
         imdb_candidates = []
