@@ -456,15 +456,19 @@ class Command(LoggableBaseCommand):
                         if high_show_id is None:
                             break
 
+                        # Bound the target table as well as the staged rows.
+                        # Otherwise PostgreSQL may choose a merge join that scans
+                        # the app_show primary-key prefix again for every batch.
                         cursor.execute(
                             f'UPDATE {show_table} s SET imdb_id = fm.imdb_id '
                             f'FROM {fallback_table} fm '
                             f'JOIN {matched_table} m ON m.show_id = fm.show_id '
-                            f'WHERE s.id = fm.show_id AND m.show_id > %s AND m.show_id <= %s '
+                            f'WHERE s.id = fm.show_id AND s.id > %s AND s.id <= %s '
+                            f'AND m.show_id > %s AND m.show_id <= %s '
                             f'AND (s.imdb_id IS NULL OR s.imdb_id = \'\') '
                             f'AND NOT EXISTS (SELECT 1 FROM {show_table} owner '
                             f'WHERE owner.imdb_id = fm.imdb_id AND owner.id <> s.id)',
-                            [last_show_id, high_show_id],
+                            [last_show_id, high_show_id, last_show_id, high_show_id],
                         )
                         ids_backfilled += cursor.rowcount
 
@@ -474,10 +478,18 @@ class Command(LoggableBaseCommand):
                         cursor.execute(
                             f'UPDATE {show_table} s SET imdb_votes = m.votes, '
                             f'imdb_rating_updated_at = %s FROM {matched_table} m '
-                            f'WHERE s.id = m.show_id AND m.show_id > %s AND m.show_id <= %s '
+                            f'WHERE s.id = m.show_id AND s.id > %s AND s.id <= %s '
+                            f'AND m.show_id > %s AND m.show_id <= %s '
                             f'AND (s.imdb_votes IS DISTINCT FROM m.votes '
                             f'OR s.imdb_rating_updated_at IS DISTINCT FROM %s)',
-                            [updated_at, last_show_id, high_show_id, updated_at],
+                            [
+                                updated_at,
+                                last_show_id,
+                                high_show_id,
+                                last_show_id,
+                                high_show_id,
+                                updated_at,
+                            ],
                         )
                         updated += cursor.rowcount
 
@@ -486,17 +498,19 @@ class Command(LoggableBaseCommand):
                         cursor.execute(
                             f'UPDATE {show_table} s SET imdb_rating = m.rating, '
                             f'imdb_rating_available = TRUE FROM {matched_table} m '
-                            f'WHERE s.id = m.show_id AND m.show_id > %s AND m.show_id <= %s '
+                            f'WHERE s.id = m.show_id AND s.id > %s AND s.id <= %s '
+                            f'AND m.show_id > %s AND m.show_id <= %s '
                             f'AND (s.imdb_rating IS DISTINCT FROM m.rating '
                             f'OR s.imdb_rating_available IS DISTINCT FROM TRUE)',
-                            [last_show_id, high_show_id],
+                            [last_show_id, high_show_id, last_show_id, high_show_id],
                         )
                         cursor.execute(
                             f'UPDATE {external_table} er SET imdb = m.rating, updated_at = %s '
                             f'FROM {matched_table} m WHERE er.show_id = m.show_id '
+                            f'AND er.show_id > %s AND er.show_id <= %s '
                             f'AND m.show_id > %s AND m.show_id <= %s '
                             f'AND er.imdb IS DISTINCT FROM m.rating',
-                            [updated_at, last_show_id, high_show_id],
+                            [updated_at, last_show_id, high_show_id, last_show_id, high_show_id],
                         )
                         external_updated += cursor.rowcount
 
