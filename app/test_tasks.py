@@ -39,6 +39,11 @@ class FakeQueueRedis:
 
 
 class MetricTaskRoutingTests(SimpleTestCase):
+    def test_celery_child_startup_timeout_allows_slow_initialization(self):
+        from kinopub_parser.celery import celery_app
+
+        self.assertEqual(celery_app.conf.worker_proc_alive_timeout, 30.0)
+
     def test_cache_warmup_uses_single_metrics_queue(self):
         for task_name in (
             'app.tasks.warm_metrics_caches_task',
