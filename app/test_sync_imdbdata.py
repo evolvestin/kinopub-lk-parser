@@ -9,7 +9,7 @@ from django.db import connection
 from django.test import SimpleTestCase, TestCase
 
 from app.management.commands.syncimdbdata import Command
-from app.models import ExternalRating, Show
+from app.models import ExternalRating, Show, ShowMetricSummaryDirty
 
 
 class ImdbSyncHelperTests(SimpleTestCase):
@@ -109,6 +109,14 @@ class ImdbPostgresBulkRatingImportTests(TestCase):
                 {'tt1000002': [fallback.id]},
                 datetime(2026, 12, 7, tzinfo=timezone.utc),
             )
+            ShowMetricSummaryDirty.objects.filter(
+                show_id__in=[direct.id, fallback.id]
+            ).delete()
+            repeat_result = Command()._process_ratings_postgres(
+                file.name,
+                {'tt1000002': [fallback.id]},
+                datetime(2026, 12, 8, tzinfo=timezone.utc),
+            )
 
         direct.refresh_from_db()
         fallback.refresh_from_db()
@@ -119,3 +127,9 @@ class ImdbPostgresBulkRatingImportTests(TestCase):
         self.assertEqual((direct_external.imdb, fallback_external.imdb), (8.2, 7.4))
         self.assertEqual(result['updated'], 2)
         self.assertEqual(result['url_fallback'], 1)
+        self.assertEqual(repeat_result['updated'], 2)
+        self.assertFalse(
+            ShowMetricSummaryDirty.objects.filter(
+                show_id__in=[direct.id, fallback.id]
+            ).exists()
+        )

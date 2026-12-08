@@ -468,14 +468,29 @@ class Command(LoggableBaseCommand):
                         )
                         ids_backfilled += cursor.rowcount
 
+                        # Refresh votes and source freshness for every matched title
+                        # without invoking the metric-summary trigger. That trigger fires
+                        # on imdb_rating/imdb_rating_available and performs per-row writes.
                         cursor.execute(
-                            f'UPDATE {show_table} s SET imdb_rating = m.rating, '
-                            f'imdb_votes = m.votes, imdb_rating_available = TRUE, '
+                            f'UPDATE {show_table} s SET imdb_votes = m.votes, '
                             f'imdb_rating_updated_at = %s FROM {matched_table} m '
-                            f'WHERE s.id = m.show_id AND m.show_id > %s AND m.show_id <= %s',
-                            [updated_at, last_show_id, high_show_id],
+                            f'WHERE s.id = m.show_id AND m.show_id > %s AND m.show_id <= %s '
+                            f'AND (s.imdb_votes IS DISTINCT FROM m.votes '
+                            f'OR s.imdb_rating_updated_at IS DISTINCT FROM %s)',
+                            [updated_at, last_show_id, high_show_id, updated_at],
                         )
                         updated += cursor.rowcount
+
+                        # Ratings affect catalog metric summaries, so update those indexed
+                        # fields only for titles whose published rating/availability changed.
+                        cursor.execute(
+                            f'UPDATE {show_table} s SET imdb_rating = m.rating, '
+                            f'imdb_rating_available = TRUE FROM {matched_table} m '
+                            f'WHERE s.id = m.show_id AND m.show_id > %s AND m.show_id <= %s '
+                            f'AND (s.imdb_rating IS DISTINCT FROM m.rating '
+                            f'OR s.imdb_rating_available IS DISTINCT FROM TRUE)',
+                            [last_show_id, high_show_id],
+                        )
                         cursor.execute(
                             f'UPDATE {external_table} er SET imdb = m.rating, updated_at = %s '
                             f'FROM {matched_table} m WHERE er.show_id = m.show_id '
