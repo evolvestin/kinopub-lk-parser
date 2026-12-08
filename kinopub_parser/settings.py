@@ -440,6 +440,7 @@ class MultiSchedule:
 CELERY_TASK_ROUTES = {
     'app.tasks.update_site_metrics_task': {'queue': 'metrics'},
     'app.tasks.request_site_metrics_snapshot_task': {'queue': 'metrics'},
+    'app.tasks.initialize_global_metric_summaries_task': {'queue': 'metrics'},
     'app.tasks.refresh_user_stats_aggregate_task': {'queue': 'metrics'},
     'app.tasks.fetch_person_photos_task': {'queue': 'metrics'},
     # Cache warming scans the same large tables as snapshot generation. Keep

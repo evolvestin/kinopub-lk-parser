@@ -31,25 +31,15 @@ also tracks the canonical-person population from a database trigger.
 
 ## Refresh lifecycle
 
-After applying migrations, run:
-
-```sh
-python manage.py rebuild_person_metric_summaries --batch-size 50000
-```
-
-The command takes the metrics snapshot, catalog write, and external rating
-write locks. It rebuilds the summary in bounded batches of actual `ShowCrew`
-rows, finding each batch boundary through the table's primary-key index. A
+After migrations, the first scheduled metrics snapshot queues an automatic
+background bootstrap. It repairs legacy credit rows missing
+`canonical_person_id`, then builds this summary in bounded batches of actual
+`ShowCrew` rows while holding catalog and external-rating write locks. A
 canonical person can have credits in several batches, so each batch merges
-distinct values into that person's summary row.
-It marks the state ready only after all ranges and queued changes are processed
-and the small grouped rollups are built. It is the one-time full pass; routine
-snapshot generation refreshes only dirty people in small batches and reads the
-grouped rollups.
-
-If a rebuild fails, readiness remains false and snapshots defer. Resolve the
-failure and rerun the command; it is safe to rerun because it clears and
-rebuilds the summary.
+distinct values into that person's summary row. It marks the state ready only
+after all ranges and queued changes are processed and the small grouped
+rollups are built. If initialization fails, the task retries and snapshots
+continue to defer; operators do not run a backfill management command.
 
 ## Consumers and freshness
 

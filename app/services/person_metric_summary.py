@@ -331,6 +331,39 @@ def _adjust_person_metric_rollups(canonical_ids, multiplier, cursor):
     )
 
 
+def _backfill_missing_canonical_person_ids(batch_size=50000):
+    """Repair legacy credit rows before the initial person-summary build."""
+    updated_total = 0
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'''
+                WITH batch AS (
+                    SELECT id
+                    FROM {CREW_TABLE}
+                    WHERE canonical_person_id IS NULL
+                    ORDER BY id
+                    LIMIT %s
+                )
+                UPDATE {CREW_TABLE} sc
+                SET canonical_person_id = COALESCE(person.master_person_id, person.id)
+                FROM batch, app_person person
+                WHERE sc.id = batch.id AND person.id = sc.person_id
+                ''',
+                [batch_size],
+            )
+            updated = cursor.rowcount
+        updated_total += updated
+        if updated < batch_size:
+            break
+    if updated_total:
+        logging.info(
+            'Repaired %s legacy ShowCrew canonical-person links before summary bootstrap.',
+            updated_total,
+        )
+    return updated_total
+
+
 def rebuild_person_metric_summaries(batch_size=50000, progress_callback=None):
     """One-time indexed backfill; subsequent writes are handled incrementally."""
     state, _ = PersonMetricSummaryState.objects.get_or_create(id=1)
@@ -338,6 +371,8 @@ def rebuild_person_metric_summaries(batch_size=50000, progress_callback=None):
     state.rebuilt_at = None
     state.save(update_fields=['ready', 'rebuilt_at'])
     PersonPhotoMetricState.objects.filter(id=1).update(ready=False, rebuilt_at=None)
+
+    _backfill_missing_canonical_person_ids(batch_size=batch_size)
 
     with connection.cursor() as cursor:
         cursor.execute(

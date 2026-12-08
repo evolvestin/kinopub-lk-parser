@@ -19,17 +19,11 @@ relation changes. At snapshot time, only dirty shows are recalculated and the
 old and new aggregate contributions are applied as deltas. Writes that do not
 change a fact used by these metrics do not enqueue work.
 
-After migration, initialize once with:
-
-```sh
-python manage.py rebuild_show_metric_summaries --batch-size 50000
-```
-
-The command takes the metrics, catalog-write, and rating-write locks, performs
-an indexed, bounded backfill, then builds the compact grouped counts. Until
-that backfill succeeds, the metrics task defers instead of silently falling
-back to the expensive full scans. The command is safe to rerun after a failed
-backfill.
+After migrations, the first scheduled metrics snapshot detects uninitialized
+rollups and queues a one-time background bootstrap. It builds the show and
+person summaries under catalog and rating write locks, then resumes snapshots.
+There is no operator-run backfill command. Routine changes are maintained by
+database dirty queues and delta refreshes.
 
 ## Person facts
 
@@ -55,22 +49,16 @@ Dirty show facts are applied in bounded batches of 20,000 IDs. This keeps
 ordinary updates incremental while draining large batches of catalog changes
 with fewer repeated query/transaction cycles.
 
-After migration, build them once after the person credit summary is ready:
-
-```sh
-python manage.py rebuild_person_photo_metric_summaries
-```
-
-The command takes the snapshot and catalog/rating write locks. Rebuilding the
-person credit summary invalidates these dependent photo counters; run the
-photo summary rebuild afterward.
+The automatic bootstrap builds these after the person credit summary. When a
+person credit summary is rebuilt, its dependent photo summary is marked
+unready and the bootstrap rebuilds it before publishing another snapshot.
 
 ## Freshness and page behavior
 
 The summary tables are refreshed incrementally by database triggers and on the
 next metrics snapshot. Global metric charts can therefore avoid full scans of
-the catalog and person tables on every run. A periodic full rebuild remains
-available to repair derived state.
+the catalog and person tables on every run. First initialization is automatic;
+there are no one-off backfill management commands to retain or run manually.
 
 The status strip keeps fresh timestamps and a rolling 24-hour error count. Its
 large-table queries use partial B-tree indexes for the latest KP/IMDb sync,

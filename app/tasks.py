@@ -45,9 +45,18 @@ from app.services.metrics import (
     metrics_statement_timeout,
     warm_duplicate_photo_urls_cache,
 )
-from app.services.person_metric_summary import person_metric_summary_ready
-from app.services.person_photo_metric_summary import person_photo_metric_summary_ready
-from app.services.show_metric_summary import show_metric_summary_ready
+from app.services.person_metric_summary import (
+    person_metric_summary_ready,
+    rebuild_person_metric_summaries,
+)
+from app.services.person_photo_metric_summary import (
+    person_photo_metric_summary_ready,
+    rebuild_person_photo_metric_summaries,
+)
+from app.services.show_metric_summary import (
+    rebuild_show_metric_summaries,
+    show_metric_summary_ready,
+)
 from app.services.stats_calculator import (
     GLOBAL_STATS_REFRESH_COOLDOWN_KEY,
     GLOBAL_STATS_SNAPSHOT_KEY,
@@ -83,6 +92,8 @@ return 0
 
 METRICS_SNAPSHOT_REQUEST_LOCK = 'metrics:snapshot:request_lock'
 METRICS_SNAPSHOT_REQUEST_TTL = 120
+GLOBAL_SUMMARY_BOOTSTRAP_LOCK = 'metrics:global_summary_bootstrap:queue_lock'
+GLOBAL_SUMMARY_BOOTSTRAP_TTL = 4 * 60 * 60
 
 
 def queue_site_metrics_snapshot():
@@ -98,6 +109,24 @@ def queue_site_metrics_snapshot():
         update_site_metrics_task.apply_async(queue='metrics', expires=600)
     except Exception:
         cache.delete(METRICS_SNAPSHOT_REQUEST_LOCK)
+        raise
+    return True
+
+
+def queue_global_metric_summaries_bootstrap():
+    """Coalesce first-run rollup initialization when a snapshot finds them absent."""
+    if not cache.add(
+        GLOBAL_SUMMARY_BOOTSTRAP_LOCK,
+        True,
+        timeout=GLOBAL_SUMMARY_BOOTSTRAP_TTL,
+    ):
+        return False
+    try:
+        initialize_global_metric_summaries_task.apply_async(
+            queue='metrics', expires=GLOBAL_SUMMARY_BOOTSTRAP_TTL
+        )
+    except Exception:
+        cache.delete(GLOBAL_SUMMARY_BOOTSTRAP_LOCK)
         raise
     return True
 
@@ -996,6 +1025,55 @@ def sync_imdb_data_task(self):
             raise
 
 
+@shared_task(
+    bind=True,
+    name='app.tasks.initialize_global_metric_summaries_task',
+    max_retries=None,
+    time_limit=GLOBAL_SUMMARY_BOOTSTRAP_TTL,
+    soft_time_limit=GLOBAL_SUMMARY_BOOTSTRAP_TTL - 300,
+)
+def initialize_global_metric_summaries_task(self):
+    """Build metric read models automatically after migrations on a fresh database."""
+    try:
+        with _redis_lock(
+            RedisLock.METRICS_SNAPSHOT, timeout=GLOBAL_SUMMARY_BOOTSTRAP_TTL
+        ) as snapshot_acquired:
+            if not snapshot_acquired:
+                raise self.retry(countdown=300, max_retries=None)
+            with _redis_lock(
+                'global_metric_summaries_bootstrap', timeout=GLOBAL_SUMMARY_BOOTSTRAP_TTL
+            ) as bootstrap_acquired:
+                if not bootstrap_acquired:
+                    raise self.retry(countdown=300, max_retries=None)
+                with _redis_lock(
+                    RedisLock.CATALOG_WRITES,
+                    timeout=GLOBAL_SUMMARY_BOOTSTRAP_TTL,
+                ) as catalog_acquired:
+                    if not catalog_acquired:
+                        raise self.retry(countdown=300, max_retries=None)
+                    with _redis_lock(
+                        RedisLock.EXTERNAL_RATING_WRITES,
+                        timeout=GLOBAL_SUMMARY_BOOTSTRAP_TTL,
+                    ) as ratings_acquired:
+                        if not ratings_acquired:
+                            raise self.retry(countdown=300, max_retries=None)
+                        if not person_metric_summary_ready():
+                            rebuild_person_metric_summaries()
+                        if not person_photo_metric_summary_ready():
+                            rebuild_person_photo_metric_summaries()
+                        if not show_metric_summary_ready():
+                            rebuild_show_metric_summaries()
+        logging.info('Global metric summary bootstrap completed.')
+    except Retry:
+        raise
+    except Exception as exc:
+        logging.exception('Global metric summary bootstrap failed; retrying.')
+        delay = min(900, 60 * (2 ** min(self.request.retries, 4)))
+        raise self.retry(exc=exc, countdown=delay, max_retries=None)
+    finally:
+        cache.delete(GLOBAL_SUMMARY_BOOTSTRAP_LOCK)
+
+
 # Lock contention retries are unbounded; query timeouts are separately bounded
 # by METRICS_TIMEOUT_RETRY_LIMIT so a broken snapshot cannot loop forever.
 @shared_task(bind=True, max_retries=None, time_limit=3600, soft_time_limit=3300)
@@ -1039,19 +1117,15 @@ def update_site_metrics_task(self, timeout_retries=0):
                     logging.info('Skipping metrics snapshot because rating writes are active.')
                     raise self.retry(countdown=300)
 
-                if not person_metric_summary_ready():
+                summaries_ready = (
+                    person_metric_summary_ready()
+                    and person_photo_metric_summary_ready()
+                    and show_metric_summary_ready()
+                )
+                if not summaries_ready:
+                    queue_global_metric_summaries_bootstrap()
                     logging.warning(
-                        'Deferring metrics snapshot until person metric summaries are backfilled.'
-                    )
-                    raise self.retry(countdown=300)
-                if not person_photo_metric_summary_ready():
-                    logging.warning(
-                        'Deferring metrics snapshot until person photo metric summaries are backfilled.'
-                    )
-                    raise self.retry(countdown=300)
-                if not show_metric_summary_ready():
-                    logging.warning(
-                        'Deferring metrics snapshot until show metric summaries are backfilled.'
+                        'Deferring metrics snapshot until metric summaries are initialized.'
                     )
                     raise self.retry(countdown=300)
 
