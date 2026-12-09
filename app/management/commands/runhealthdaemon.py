@@ -1,6 +1,7 @@
 import logging
 import threading
 import time
+from datetime import timedelta
 
 from django.db import close_old_connections
 from django.utils import timezone
@@ -16,6 +17,7 @@ from app.utils import update_heartbeat
 logger = logging.getLogger(__name__)
 HEARTBEAT_SERVICE = 'health-monitor'
 HEALTH_METRIC_REFRESH_BATCH_SIZE = 20_000
+LAST_PG_STATS_CLEANUP_DATE = None
 
 
 def _refresh_health_metric_aggregates():
@@ -47,6 +49,35 @@ def _expire_health_user_activity():
         close_old_connections()
 
 
+def _collect_database_load():
+    global LAST_PG_STATS_CLEANUP_DATE
+
+    from app.management.commands.collectpgstats import (
+        collect_load_sample,
+        collect_query_samples,
+    )
+
+    close_old_connections()
+    try:
+        sampled_at = timezone.now()
+        query_count = collect_query_samples(sampled_at)
+        collect_load_sample(sampled_at)
+        logger.info('Saved PostgreSQL workload sample (%s changed queries).', query_count)
+        today = timezone.localdate()
+        if today != LAST_PG_STATS_CLEANUP_DATE:
+            from app.models import PostgresLoadSample, PostgresQuerySample, PostgresQueryStatState
+
+            cutoff = timezone.now() - timedelta(days=30)
+            PostgresQuerySample.objects.filter(sampled_at__lt=cutoff).delete()
+            PostgresLoadSample.objects.filter(sampled_at__lt=cutoff).delete()
+            PostgresQueryStatState.objects.filter(observed_at__lt=cutoff).delete()
+            LAST_PG_STATS_CLEANUP_DATE = today
+    except Exception:
+        logger.exception('Could not collect PostgreSQL workload statistics.')
+    finally:
+        close_old_connections()
+
+
 class Command(LoggableBaseCommand):
     help = 'Runs a lightweight background loop to send health reports at a specific time.'
 
@@ -55,8 +86,10 @@ class Command(LoggableBaseCommand):
         aggregate_refresh_thread = None
         activity_expiry_thread = None
         strict_report_thread = None
+        pg_stats_thread = None
         last_strict_check_at = 0
         last_activity_expiry_at = 0
+        last_pg_stats_at = 0
 
         while True:
             try:
@@ -96,6 +129,18 @@ class Command(LoggableBaseCommand):
                         name='daily-strict-health-report',
                     )
                     strict_report_thread.start()
+
+                if (
+                    (pg_stats_thread is None or not pg_stats_thread.is_alive())
+                    and time.monotonic() - last_pg_stats_at >= 600
+                ):
+                    last_pg_stats_at = time.monotonic()
+                    pg_stats_thread = threading.Thread(
+                        target=_collect_database_load,
+                        daemon=True,
+                        name='postgres-stats-collector',
+                    )
+                    pg_stats_thread.start()
 
             except Exception as e:
                 logging.error(f'Error in health daemon loop: {e}', exc_info=True)

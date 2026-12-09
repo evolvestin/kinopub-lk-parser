@@ -10,7 +10,7 @@ services:
     restart: unless-stopped
     shm_size: '256mb'
     env_file: .env
-    command: postgres -c 'max_connections=100' -c 'shared_buffers=256MB'
+    command: postgres -c 'max_connections=100' -c 'shared_buffers=256MB' -c 'shared_preload_libraries=pg_stat_statements' -c 'pg_stat_statements.track=all'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -261,6 +261,11 @@ services:
       - ./data:/data
       - /var/run/docker.sock:/var/run/docker.sock:ro
     command: python manage.py runhealthdaemon
+    depends_on:
+      app-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
     healthcheck:
       test: [ "CMD-SHELL", "find /data -maxdepth 1 -name \"heartbeat_health-monitor\" -mmin -3 -print -quit | grep -q ." ]
       interval: 30s

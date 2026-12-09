@@ -42,6 +42,8 @@ from app.models import (
     LogEntry,
     MutedShowNotification,
     Person,
+    PostgresLoadSample,
+    PostgresQuerySample,
     RejectedPersonPhoto,
     SharedStat,
     Show,
@@ -2530,6 +2532,45 @@ class SiteMetricAdmin(admin.ModelAdmin):
     list_display = ('key', 'created_at')
     list_filter = ('key', 'created_at')
     readonly_fields = ('key', 'data', 'created_at', 'updated_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PostgresQuerySample, site=admin_site)
+class PostgresQuerySampleAdmin(admin.ModelAdmin):
+    list_display = (
+        'sampled_at',
+        'database_name',
+        'user_name',
+        'query_id',
+        'calls',
+        'execution_time_ms',
+        'shared_blks_read',
+        'temp_blks_written',
+    )
+    list_filter = ('database_name', 'user_name', 'is_toplevel', 'sampled_at')
+    search_fields = ('query', 'query_id')
+    readonly_fields = tuple(field.name for field in PostgresQuerySample._meta.fields)
+    ordering = ('-sampled_at',)
+    show_full_result_count = False
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PostgresLoadSample, site=admin_site)
+class PostgresLoadSampleAdmin(admin.ModelAdmin):
+    list_display = ('sampled_at',)
+    readonly_fields = ('sampled_at', 'metrics')
+    ordering = ('-sampled_at',)
+    show_full_result_count = False
 
     def has_add_permission(self, request):
         return False

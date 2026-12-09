@@ -1107,6 +1107,61 @@ class SiteMetric(BaseModel):
         return f'{self.key} at {self.created_at.strftime(DATETIME_FORMAT)}'
 
 
+class PostgresQueryStatState(models.Model):
+    """Most recently observed cumulative pg_stat_statements counters."""
+
+    database_oid = models.BigIntegerField()
+    user_oid = models.BigIntegerField()
+    query_id = models.BigIntegerField()
+    is_toplevel = models.BooleanField(default=True)
+    query = models.TextField()
+    counters = models.JSONField(default=dict)
+    observed_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=('database_oid', 'user_oid', 'query_id', 'is_toplevel'),
+                name='uniq_pg_query_stat_identity',
+            )
+        ]
+
+
+class PostgresQuerySample(models.Model):
+    """Per-interval deltas for normalized statements, retained for analysis."""
+
+    sampled_at = models.DateTimeField(db_index=True)
+    database_name = models.CharField(max_length=128)
+    user_name = models.CharField(max_length=128)
+    query_id = models.BigIntegerField()
+    is_toplevel = models.BooleanField(default=True)
+    query = models.TextField()
+    calls = models.BigIntegerField(default=0)
+    execution_time_ms = models.FloatField(default=0)
+    rows = models.BigIntegerField(default=0)
+    shared_blks_hit = models.BigIntegerField(default=0)
+    shared_blks_read = models.BigIntegerField(default=0)
+    temp_blks_read = models.BigIntegerField(default=0)
+    temp_blks_written = models.BigIntegerField(default=0)
+    wal_bytes = models.BigIntegerField(default=0)
+
+    class Meta:
+        ordering = ('-sampled_at',)
+        indexes = [
+            models.Index(fields=('query_id', '-sampled_at'), name='idx_pg_query_sample_query'),
+        ]
+
+
+class PostgresLoadSample(models.Model):
+    """Database-wide workload counters captured once per collector interval."""
+
+    sampled_at = models.DateTimeField(db_index=True)
+    metrics = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ('-sampled_at',)
+
+
 class PersonMetricSummary(models.Model):
     """Compact per-canonical-person inputs for the global metrics snapshot."""
 
