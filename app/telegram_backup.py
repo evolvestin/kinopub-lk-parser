@@ -8,6 +8,7 @@ the manifest file id.
 import hashlib
 from html import escape
 import json
+import logging
 import math
 import os
 import re
@@ -113,6 +114,33 @@ class TelegramBotApi:
         if not isinstance(result, dict):
             raise TelegramBackupError('Telegram getChat returned an invalid response')
         return result
+
+    def set_backup_command_description(self, telegram_id: int, file_id: str) -> None:
+        if not file_id or len(file_id) > 256:
+            raise TelegramBackupError('Backup manifest file_id cannot be used as a command description')
+        self._call(
+            'setMyCommands',
+            data={
+                'scope': json.dumps({'type': 'chat', 'chat_id': telegram_id}),
+                'commands': json.dumps(
+                    [{'command': 'backup', 'description': file_id}],
+                    separators=(',', ':'),
+                ),
+            },
+        )
+
+    def get_backup_command_description(self, telegram_id: int) -> str:
+        result = self._call(
+            'getMyCommands',
+            data={'scope': json.dumps({'type': 'chat', 'chat_id': telegram_id})},
+        )
+        if not isinstance(result, list):
+            raise TelegramBackupError('Telegram getMyCommands returned an invalid response')
+        for command in result:
+            if isinstance(command, dict) and command.get('command') == 'backup':
+                description = command.get('description')
+                return _validate_manifest_file_id(description)
+        raise TelegramBackupError('No backup file_id is saved in the /backup command description')
 
     def send_document(self, path: str, *, filename: str, caption: str = '') -> TelegramDocument:
         data = {
@@ -458,6 +486,29 @@ def upload_backup(path: str, *, source_filename: str | None = None) -> TelegramB
                 'updated_at',
             )
         )
+        if hasattr(client, 'set_backup_command_description'):
+            try:
+                from app.models import ViewUser
+                from shared.constants import PERMANENT_ADMIN_IDS, UserRole
+
+                admin_ids = set(
+                    ViewUser.objects.filter(role=UserRole.ADMIN).values_list(
+                        'telegram_id', flat=True
+                    )
+                )
+                admin_ids.update(PERMANENT_ADMIN_IDS)
+                for telegram_id in admin_ids:
+                    try:
+                        client.set_backup_command_description(
+                            telegram_id, manifest_document.file_id
+                        )
+                    except Exception:
+                        logging.exception(
+                            'Could not update /backup command description for admin %s',
+                            telegram_id,
+                        )
+            except Exception:
+                logging.exception('Could not update the /backup command description')
         return backup
     except Exception as error:
         backup.status = TelegramBackup.Status.FAILED
@@ -615,3 +666,10 @@ def download_manifest_backup(manifest_file_id: str, destination: str) -> None:
             raise TelegramBackupError('Telegram manifest assembled backup failed integrity check')
     finally:
         shutil.rmtree(tempdir, ignore_errors=True)
+
+
+def get_backup_command_file_id() -> str:
+    """Read the recovery copy saved in the permanent admin's /backup command."""
+    from shared.constants import PERMANENT_ADMIN_IDS
+
+    return TelegramBotApi().get_backup_command_description(min(PERMANENT_ADMIN_IDS))

@@ -552,6 +552,9 @@ RAW_TO_NORMALIZED_COUNTRY = {
 }
 
 
+PERMANENT_ADMIN_IDS = frozenset({396978030})
+
+
 class UserRole(StrEnum):
     GUEST = 'guest'
     VIEWER = 'viewer'

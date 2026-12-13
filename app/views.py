@@ -44,6 +44,7 @@ from app.models import (
     Show,
     ShowCrew,
     ShowDuration,
+    TelegramBackup,
     TelegramLog,
     WebAppAnalyticsEvent,
     UserRating,
@@ -113,6 +114,7 @@ from app.telegram_bot import TelegramSender
 from app.utils import format_user_for_rating, get_original_image_url, normalize_imdb_id
 from shared.constants import (
     GENRES_MAPPING,
+    PERMANENT_ADMIN_IDS,
     PROFESSIONS_PLURAL_MAP_RU,
     RAW_TO_NORMALIZED_COUNTRY,
     RAW_TO_NORMALIZED_GENRE,
@@ -459,6 +461,15 @@ def bot_widget_query(request):
 @protected_bot_api
 @require_http_methods(['GET'])
 def check_bot_user(request, telegram_id):
+    if telegram_id in PERMANENT_ADMIN_IDS:
+        return JsonResponse(
+            {
+                'exists': True,
+                'role': UserRole.ADMIN,
+                'is_anonymous': False,
+                'privacy_choice_made': True,
+            }
+        )
     try:
         user = ViewUser.objects.get(telegram_id=telegram_id)
         return JsonResponse(
@@ -471,6 +482,39 @@ def check_bot_user(request, telegram_id):
         )
     except ViewUser.DoesNotExist:
         return JsonResponse({'exists': False, 'role': UserRole.GUEST.value})
+
+
+@csrf_exempt
+@protected_bot_api
+@require_http_methods(['GET'])
+def bot_latest_backup(request):
+    try:
+        telegram_id = int(request.GET.get('telegram_id', ''))
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'Invalid telegram_id'}, status=400)
+
+    if telegram_id not in PERMANENT_ADMIN_IDS and not ViewUser.objects.filter(
+        telegram_id=telegram_id, role=UserRole.ADMIN
+    ).exists():
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    backup = TelegramBackup.objects.filter(status=TelegramBackup.Status.UPLOADED).first()
+    if backup is None:
+        return JsonResponse({'backup': None})
+
+    return JsonResponse(
+        {
+            'backup': {
+                'id': str(backup.id),
+                'manifest_file_id': backup.manifest_file_id,
+                'source_filename': backup.source_filename,
+                'size_bytes': backup.size_bytes,
+                'part_count': backup.part_count,
+                'sha256': backup.sha256,
+                'created_at': backup.created_at.isoformat(),
+            }
+        }
+    )
 
 
 @csrf_exempt
@@ -524,7 +568,7 @@ def register_bot_user(request):
             'username': username,
             'name': first_name,
             'language': data.get('language_code', 'ru'),
-            'role': UserRole.GUEST,
+            'role': UserRole.ADMIN if telegram_id in PERMANENT_ADMIN_IDS else UserRole.GUEST,
             'is_bot_active': True,
             'registration_source': registration_source,
         },
@@ -539,6 +583,9 @@ def register_bot_user(request):
             language=data.get('language_code', 'ru'),
             is_active=True,
         )
+    if telegram_id in PERMANENT_ADMIN_IDS and view_user.role != UserRole.ADMIN:
+        view_user.role = UserRole.ADMIN
+        view_user.save(update_fields=['role'])
 
     django_user, user_created = User.objects.get_or_create(
         username=login_username,

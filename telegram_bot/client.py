@@ -5,7 +5,7 @@ from typing import Any
 
 import aiohttp
 
-from shared.constants import UserRole
+from shared.constants import PERMANENT_ADMIN_IDS, UserRole
 
 BACKEND_URL = os.getenv('BACKEND_URL')
 BOT_TOKEN = os.getenv('BOT_TOKEN')
@@ -136,10 +136,17 @@ async def toggle_view_check(view_id: int, telegram_id: int = None) -> dict | Non
 
 
 async def check_user_role(telegram_id: int) -> str:
+    if telegram_id in PERMANENT_ADMIN_IDS:
+        return UserRole.ADMIN
     data = await _execute_request(f'check/{telegram_id}/')
     if data and data.get('exists'):
         return data.get('role', UserRole.GUEST)
     return UserRole.GUEST
+
+
+async def get_latest_backup(telegram_id: int) -> dict | None:
+    data = await _execute_request('backup/latest/', params={'telegram_id': telegram_id})
+    return data.get('backup') if data else None
 
 
 async def toggle_view_user(telegram_id: int, view_id: int) -> dict | None:

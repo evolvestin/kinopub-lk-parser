@@ -632,3 +632,26 @@ async def handle_stats_command(message: Message, bot: Bot):
         ),
         reply_markup=keyboard,
     )
+
+
+async def handle_backup_command(message: Message):
+    user_id = message.from_user.id
+    if await client.check_user_role(user_id) != UserRole.ADMIN:
+        await message.answer('⛔ Команда доступна только администраторам.')
+        return
+
+    backup = await client.get_latest_backup(user_id)
+    if not backup:
+        await message.answer('Бекапов пока нет в индексе базы данных.')
+        return
+
+    size_mb = backup['size_bytes'] / (1024 * 1024)
+    await message.answer(
+        '<b>Последний бекап базы данных</b>\n'
+        f"Дата: <code>{html_secure(backup['created_at'])}</code>\n"
+        f"Файл: <code>{html_secure(backup['source_filename'])}</code>\n"
+        f"Размер: <code>{size_mb:.1f} MiB</code>\n"
+        f"Частей: <code>{backup['part_count']}</code>\n"
+        f"SHA-256: <code>{backup['sha256']}</code>\n"
+        f"Manifest file_id: <code>{html_secure(backup['manifest_file_id'])}</code>"
+    )

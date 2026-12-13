@@ -9,7 +9,12 @@ from django.db.models import Q
 
 from app.management.base import LoggableBaseCommand
 from app.models import TelegramBackup
-from app.telegram_backup import TelegramBackupError, download_backup, download_manifest_backup
+from app.telegram_backup import (
+    TelegramBackupError,
+    download_backup,
+    download_manifest_backup,
+    get_backup_command_file_id,
+)
 
 
 class Command(LoggableBaseCommand):
@@ -47,8 +52,22 @@ class Command(LoggableBaseCommand):
                 if manifest_file_id:
                     download_manifest_backup(manifest_file_id, path)
                 else:
-                    backup = self._select_backup(reference)
-                    download_backup(backup, path)
+                    try:
+                        backup = self._select_backup(reference)
+                    except CommandError:
+                        if reference:
+                            raise
+                        download_manifest_backup(get_backup_command_file_id(), path)
+                    else:
+                        if backup.manifest_file_id:
+                            download_manifest_backup(backup.manifest_file_id, path)
+                        elif reference:
+                            download_backup(backup, path)
+                        else:
+                            try:
+                                download_manifest_backup(get_backup_command_file_id(), path)
+                            except TelegramBackupError:
+                                download_backup(backup, path)
             except TelegramBackupError as error:
                 raise CommandError(f'Telegram restore download failed: {error}') from error
 

@@ -102,6 +102,7 @@ def register_router() -> Router:
 
     # --- Content Search & View ---
     router.message.register(commands.handle_privacy_command, Command('privacy'))
+    router.message.register(commands.handle_backup_command, Command('backup'))
     router.message.register(commands.handle_explicit_search, F.text.startswith('/search'))
     router.message.register(commands.handle_stats_command, F.text.startswith('/stats'))
     router.message.register(commands.handle_imdb_lookup, F.text.regexp(r'(?i)^imdb:\s*\d+$'))
