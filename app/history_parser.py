@@ -530,7 +530,12 @@ def _update_show_details_once(
                             # ambiguous for this show.
                             person = Person.objects.create(name=name)
                         ShowCrew.objects.update_or_create(
-                            show=show, person=person, profession=label
+                            show=show,
+                            person=person,
+                            profession=label,
+                            create_defaults={
+                                'canonical_person_id': person.master_person_id or person.id,
+                            },
                         )
 
         if show.type in SERIES_TYPES and not show.status:

@@ -534,6 +534,7 @@ class Command(LoggableBaseCommand):
                     ShowCrew(
                         show_id=show_id,
                         person_id=person.id,
+                        canonical_person_id=person.master_person_id or person.id,
                         profession=person_data.get('profession'),
                         en_profession=person_data.get('enProfession'),
                     )

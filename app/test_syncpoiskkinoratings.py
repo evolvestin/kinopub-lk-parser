@@ -557,6 +557,8 @@ class PoiskkinoPersonMatchingTests(TestCase):
             1,
         )
         self.assertTrue(ShowCrew.objects.filter(show=show, person=alias).exists())
+        crew = ShowCrew.objects.get(show=show, person=alias)
+        self.assertEqual(crew.canonical_person_id, canonical.id)
 
     def test_same_kp_photo_in_one_batch_creates_one_root_and_one_alias(self):
         show = Show.objects.create(
