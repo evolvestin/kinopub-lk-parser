@@ -154,22 +154,25 @@ class Command(LoggableBaseCommand):
             checked_show_ids = {
                 kp_mapping[kp_id] for kp_id in pending_kp_ids if kp_id in kp_mapping
             }
+            response_show_ids = {
+                kp_mapping[kp_id]
+                for kp_id in unique_items
+                if kp_id in kp_mapping
+            }
+            checked_without_response = checked_show_ids - response_show_ids
 
             def persist_batch():
                 with transaction.atomic():
-                    if checked_show_ids:
-                        Show.objects.filter(id__in=checked_show_ids).update(
+                    if checked_without_response:
+                        Show.objects.filter(id__in=checked_without_response).update(
                             kinopoisk_rating_available=False,
                             kinopoisk_rating=None,
                             kinopoisk_votes=None,
+                            poiskkino_updated_at=now,
                         )
                     if unique_items:
                         self._process_batch(list(unique_items.values()), kp_mapping, now)
                         transaction.on_commit(invalidate_duplicate_photo_urls_cache)
-                    if checked_show_ids:
-                        Show.objects.filter(id__in=checked_show_ids).update(
-                            poiskkino_updated_at=now
-                        )
 
             self._with_deadlock_retry(persist_batch, 'saving a Poiskkino batch')
             total_processed += len(unique_items)
@@ -428,20 +431,24 @@ class Command(LoggableBaseCommand):
             updated_fields = []
             kp_rating = self._published_kp_rating(rating_data.get('kp'))
 
+            # This source response is the fresh result for this show. Persist
+            # freshness alongside the other Show fields in the same batch
+            # update instead of issuing a second UPDATE over all checked IDs.
+            show.poiskkino_updated_at = now
+            updated_fields.append('poiskkino_updated_at')
+
             if kp_id := item.get('id'):
                 kp_url = f'https://www.kinopoisk.ru/film/{kp_id}/'
                 if not show.kinopoisk_url:
                     show.kinopoisk_url = kp_url
                     updated_fields.append('kinopoisk_url')
 
-            if kp_rating is not None:
-                show.kinopoisk_rating = kp_rating
-                show.kinopoisk_rating_available = True
-                updated_fields.append('kinopoisk_rating')
-                updated_fields.append('kinopoisk_rating_available')
-            if votes_data.get('kp') is not None:
-                show.kinopoisk_votes = votes_data['kp']
-                updated_fields.append('kinopoisk_votes')
+            show.kinopoisk_rating = kp_rating
+            show.kinopoisk_rating_available = kp_rating is not None
+            show.kinopoisk_votes = votes_data.get('kp')
+            updated_fields.extend(
+                ['kinopoisk_rating', 'kinopoisk_rating_available', 'kinopoisk_votes']
+            )
             if item.get('year') is not None:
                 show.year = item['year']
                 updated_fields.append('year')
@@ -540,6 +547,7 @@ class Command(LoggableBaseCommand):
                     'kinopoisk_rating',
                     'kinopoisk_votes',
                     'kinopoisk_rating_available',
+                    'poiskkino_updated_at',
                     'year',
                     'plot',
                 ],

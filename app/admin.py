@@ -396,6 +396,10 @@ class ShowStatusFilter(admin.SimpleListFilter):
 
 @admin.register(Show, site=admin_site)
 class ShowAdmin(admin.ModelAdmin):
+    # Avoid a redundant full-catalog count on each changelist. The paginator
+    # still counts its result set for page navigation.
+    show_full_result_count = False
+
     list_display = (
         'id',
         'kinopub_id',
