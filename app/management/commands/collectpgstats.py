@@ -28,7 +28,7 @@ def collect_query_samples(sampled_at):
         cursor.execute(
             """
             SELECT s.dbid, s.userid, s.queryid, s.toplevel,
-                   d.datname, r.rolname, s.query,
+                   d.datname, r.rolname,
                    s.calls, s.total_exec_time, s.rows,
                    s.shared_blks_hit, s.shared_blks_read,
                    s.temp_blks_read, s.temp_blks_written, s.wal_bytes
@@ -40,29 +40,67 @@ def collect_query_samples(sampled_at):
         )
         records = cursor.fetchall()
 
+    if not records:
+        return 0
+
     identities = [(row[0], row[1], row[2], row[3]) for row in records]
     previous = {
-        (state.database_oid, state.user_oid, state.query_id, state.is_toplevel): (
-            state.counters,
-            state.query,
-        )
-        for state in PostgresQueryStatState.objects.filter(
-            database_oid__in={identity[0] for identity in identities}
+        (database_oid, user_oid, query_id, is_toplevel): counters
+        for database_oid, user_oid, query_id, is_toplevel, counters in (
+            PostgresQueryStatState.objects.filter(
+                database_oid__in={identity[0] for identity in identities}
+            ).values_list(
+                'database_oid', 'user_oid', 'query_id', 'is_toplevel', 'counters'
+            )
         )
     }
-    states = []
-    samples = []
+
+    current_records = []
+    changed_identities = []
     for row in records:
         db_oid, user_oid, query_id, is_toplevel = row[:4]
-        database_name, user_name, query = row[4:7]
         current = {
             key: cast(value)
-            for key, cast, value in zip(COUNTER_FIELDS, COUNTER_FIELDS.values(), row[7:])
+            for key, cast, value in zip(COUNTER_FIELDS, COUNTER_FIELDS.values(), row[6:])
         }
         identity = (db_oid, user_oid, query_id, is_toplevel)
-        old_state = previous.get(identity)
-        old = old_state[0] if old_state else None
-        if old is None or old != current or old_state[1] != query:
+        old = previous.get(identity)
+        if old is None or old != current:
+            changed_identities.append(identity)
+        current_records.append((identity, row[4], row[5], current, old))
+
+    # Query text dominates the sampler's memory footprint: the production
+    # pg_stat_statements set is over 100 MB. Fetch it only for identities whose
+    # counters changed since the preceding sample.
+    query_texts = {}
+    if changed_identities:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT s.dbid, s.userid, s.queryid, s.toplevel, s.query
+                  FROM pg_stat_statements AS s
+                  JOIN unnest(%s::oid[], %s::oid[], %s::bigint[], %s::boolean[])
+                       AS wanted(dbid, userid, queryid, toplevel)
+                    USING (dbid, userid, queryid, toplevel)
+                """,
+                [
+                    [identity[0] for identity in changed_identities],
+                    [identity[1] for identity in changed_identities],
+                    [identity[2] for identity in changed_identities],
+                    [identity[3] for identity in changed_identities],
+                ],
+            )
+            query_texts = {
+                (row[0], row[1], row[2], row[3]): row[4]
+                for row in cursor.fetchall()
+            }
+
+    states = []
+    samples = []
+    for identity, database_name, user_name, current, old in current_records:
+        db_oid, user_oid, query_id, is_toplevel = identity
+        query = query_texts.get(identity, '')
+        if old is None or old != current:
             states.append(
                 PostgresQueryStatState(
                     database_oid=db_oid,
@@ -114,7 +152,9 @@ def collect_query_samples(sampled_at):
                 batch_size=1000,
                 update_conflicts=True,
                 unique_fields=('database_oid', 'user_oid', 'query_id', 'is_toplevel'),
-                update_fields=('query', 'counters', 'observed_at'),
+                # Existing query text is stable for a pg_stat_statements query ID.
+                # Do not rewrite its large TOAST value on every sample.
+                update_fields=('counters', 'observed_at'),
             )
         if samples:
             PostgresQuerySample.objects.bulk_create(samples, batch_size=1000)
