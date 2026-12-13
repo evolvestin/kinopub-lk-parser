@@ -83,6 +83,18 @@ class Command(LoggableBaseCommand):
                 .order_by('updated_at', 'id')
                 .values_list(*candidate_fields)[:limit]
             )
+            if not tmdb_candidates:
+                # Complete TMDB-backed rows otherwise remain in the queue index
+                # forever.  Each scheduled run then probes their genre, country,
+                # and crew links even though none needs enrichment.
+                completed_count = Show.objects.filter(
+                    tmdb_enrichment_checked_at__isnull=True,
+                    tmdb_id__isnull=False,
+                ).update(tmdb_enrichment_checked_at=timezone.now())
+                if completed_count:
+                    logging.info(
+                        'Marked %s complete TMDB shows as checked.', completed_count
+                    )
         remaining_limit = max(0, limit - len(tmdb_candidates))
         imdb_candidates = []
         if remaining_limit:

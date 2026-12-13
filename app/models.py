@@ -279,6 +279,29 @@ class Person(BaseModel):
                 name='idx_person_tmdb_norm_names',
                 condition=Q(master_person__isnull=True) & Q(tmdb_id__isnull=True),
             ),
+            models.Index(
+                Func(
+                    Replace(
+                        Replace(
+                            Replace(
+                                Replace(Lower(Trim('name')), Value('ё'), Value('е')),
+                                Value('Ё'),
+                                Value('Е'),
+                            ),
+                            Value('э'),
+                            Value('е'),
+                        ),
+                        Value('Э'),
+                        Value('Е'),
+                    ),
+                    Value(r'\\s+'),
+                    Value(' '),
+                    Value('g'),
+                    function='REGEXP_REPLACE',
+                ),
+                name='idx_person_norm_name_roots',
+                condition=Q(master_person__isnull=True),
+            ),
         ]
 
 

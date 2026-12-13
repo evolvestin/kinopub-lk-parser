@@ -37,6 +37,12 @@ def _canonical_people_queryset(name, en_name=None):
     return queryset
 
 
+def _single_unambiguous_match(queryset):
+    """Return one match only when it is unique, without counting every match."""
+    matches = list(queryset[:2])
+    return matches[0] if len(matches) == 1 else None
+
+
 def find_person_for_tmdb(*, name, en_name=None, tmdb_id=None, show=None):
     """Find an existing canonical Person for a TMDB credit.
 
@@ -57,12 +63,11 @@ def find_person_for_tmdb(*, name, en_name=None, tmdb_id=None, show=None):
     candidates = _canonical_people_queryset(name, en_name).filter(tmdb_id__isnull=True)
     if show is not None:
         shared = candidates.filter(showcrew__show=show).distinct()
-        if shared.count() == 1:
-            return shared.first()
+        match = _single_unambiguous_match(shared)
+        if match:
+            return match
 
-    if candidates.count() == 1:
-        return candidates.first()
-    return None
+    return _single_unambiguous_match(candidates)
 
 
 def find_person_for_kinopub(*, name, show=None):
@@ -70,6 +75,7 @@ def find_person_for_kinopub(*, name, show=None):
     candidates = _canonical_people_queryset(name)
     if show is not None:
         shared = candidates.filter(showcrew__show=show).distinct()
-        if shared.count() == 1:
-            return shared.first()
-    return candidates.first() if candidates.count() == 1 else None
+        match = _single_unambiguous_match(shared)
+        if match:
+            return match
+    return _single_unambiguous_match(candidates)
