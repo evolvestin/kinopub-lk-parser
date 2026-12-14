@@ -45,6 +45,7 @@ from app.models import (
     PostgresLoadSample,
     PostgresQuerySample,
     RejectedPersonPhoto,
+    RuntimeSetting,
     SharedStat,
     Show,
     ShowCrew,
@@ -2710,6 +2711,34 @@ class TelegramBackupAdmin(admin.ModelAdmin):
     list_filter = ('status', 'created_at')
     search_fields = ('source_filename', 'id')
     readonly_fields = ('id', 'created_at', 'updated_at')
+
+
+@admin.register(RuntimeSetting, site=admin_site)
+class RuntimeSettingAdmin(admin.ModelAdmin):
+    list_display = ('environment', 'key', 'value_type', 'is_secret', 'updated_at')
+    list_filter = ('environment', 'value_type', 'is_secret')
+    search_fields = ('key', 'description')
+    ordering = ('environment', 'key')
+    readonly_fields = ('updated_at',)
+    fieldsets = (
+        ('Настройка', {'fields': ('environment', 'key', 'value_type', 'value', 'is_secret')}),
+        ('Описание', {'fields': ('description', 'updated_at')}),
+    )
+
+    def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_add_permission(self, request):
+        return request.user.is_superuser
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser
 
 
 @admin.register(TelegramBackupPart, site=admin_site)

@@ -1511,6 +1511,47 @@ class RejectedPersonPhoto(BaseModel):
         return f'{self.person.name} - {self.photo_url}'
 
 
+class RuntimeSetting(models.Model):
+    class Environment(models.TextChoices):
+        DEV = 'DEV', 'Локальная среда'
+        PROD = 'PROD', 'Продакшен'
+
+    class ValueType(models.TextChoices):
+        STRING = 'string', 'Текст'
+        INTEGER = 'integer', 'Целое число'
+        BOOLEAN = 'boolean', 'Переключатель'
+
+    environment = models.CharField(max_length=8, choices=Environment.choices)
+    key = models.CharField(max_length=100)
+    value = models.TextField(blank=True)
+    value_type = models.CharField(
+        max_length=16, choices=ValueType.choices, default=ValueType.STRING
+    )
+    is_secret = models.BooleanField(default=False)
+    description = models.CharField(max_length=255, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ('environment', 'key')
+        constraints = [
+            models.UniqueConstraint(
+                fields=('environment', 'key'), name='unique_runtime_setting_environment_key'
+            )
+        ]
+        verbose_name = 'Настройка окружения'
+        verbose_name_plural = 'Настройки окружений'
+
+    def __str__(self):
+        return f'{self.environment} · {self.key}'
+
+    def typed_value(self):
+        if self.value_type == self.ValueType.INTEGER:
+            return int(self.value)
+        if self.value_type == self.ValueType.BOOLEAN:
+            return self.value.strip().lower() in {'1', 'true', 'yes', 'on'}
+        return self.value
+
+
 class TelegramBackup(models.Model):
     class Status(models.TextChoices):
         UPLOADING = 'uploading', 'Загружается'
