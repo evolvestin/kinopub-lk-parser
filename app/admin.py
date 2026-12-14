@@ -2774,8 +2774,6 @@ class RuntimeSettingAdmin(admin.ModelAdmin):
                         'value': '' if setting.is_secret else value,
                         'is_secret': setting.is_secret,
                         'has_value': bool(value),
-                        'uses_fallback': label == 'local' and not setting.development_value,
-                        'edit_url': edit_url,
                         'reveal_url': (
                             reverse('admin:reveal_value', args=(setting.pk,))
                             + f'?environment={environment}'
