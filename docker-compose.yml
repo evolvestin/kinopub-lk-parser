@@ -226,6 +226,7 @@ services:
       - BACKEND_URL=http://web:8000
       - ENVIRONMENT=${ENVIRONMENT:-DEV}
     entrypoint: ["/bin/sh", "/app/entrypoint.sh"]
+    command: ["python", "main.py"]
     depends_on:
       web:
         condition: service_healthy
