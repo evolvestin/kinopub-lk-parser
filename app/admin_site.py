@@ -56,6 +56,7 @@ class CustomAdminSite(admin.AdminSite):
                     'TaskRun',
                     'SiteMetric',
                     'SharedStat',
+                    'RuntimeSetting',
                 ],
             },
             {
