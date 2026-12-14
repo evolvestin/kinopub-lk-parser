@@ -26,12 +26,16 @@ def _env_bool(name, default=False):
 
 DB_BACKUP_FILENAME = os.getenv('DB_BACKUP_FILENAME', 'data.json')
 
+ENVIRONMENT = os.getenv('ENVIRONMENT', 'DEV').strip().upper()
+if ENVIRONMENT not in {'DEV', 'PROD'}:
+    raise ImproperlyConfigured('ENVIRONMENT must be DEV or PROD')
+
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 10000
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10485760
 
 LOCAL_RUN = False
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-fallback-key-for-dev')
-DEBUG = os.getenv('DJANGO_DEBUG', 'False').lower() == 'true'
+DEBUG = ENVIRONMENT == 'DEV'
 ALLOWED_HOSTS = ['*']
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
@@ -130,8 +134,8 @@ else:
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
-            'NAME': os.getenv('POSTGRES_DB'),
-            'USER': os.getenv('POSTGRES_USER'),
+            'NAME': os.getenv('POSTGRES_DB', 'kinopub_db'),
+            'USER': os.getenv('POSTGRES_USER', 'kinopub_user'),
             'PASSWORD': os.getenv('POSTGRES_PASSWORD'),
             'HOST': os.getenv('POSTGRES_HOST', 'db'),
             'PORT': os.getenv('POSTGRES_PORT', '5432'),
@@ -251,13 +255,11 @@ IMAP_HOST = 'imap.gmail.com'
 IMAP_FOLDER = 'INBOX'
 MARK_AS_SEEN = True
 
-# --- Environment Config ---
-ENVIRONMENT = os.getenv('ENVIRONMENT')
-
 # --- Bot Integration Config ---
 BOT_API_HOST = os.getenv('BOT_API_HOST', 'telegram-bot')
 BOT_API_PORT = int(os.getenv('BOT_API_PORT', 8081))
 BOT_TOKEN = os.getenv('BOT_TOKEN')
+BACKUP_BOT_TOKEN = os.getenv('BACKUP_BOT_TOKEN') or BOT_TOKEN
 PUBLIC_ARTICLE_API_TOKEN = os.getenv('PUBLIC_ARTICLE_API_TOKEN', '')
 PUBLIC_OFFER_URL = os.getenv('PUBLIC_OFFER_URL', '').strip()
 PUBLIC_ARTICLE_MEDIA_ROOT = data_dir / 'public-articles'
@@ -265,6 +267,11 @@ CODES_CHANNEL_ID = os.getenv('CODES_CHANNEL_ID')
 USER_MANAGEMENT_CHANNEL_ID = os.getenv('USER_MANAGEMENT_CHANNEL_ID')
 HISTORY_CHANNEL_ID = os.getenv('HISTORY_CHANNEL_ID')
 DEV_CHANNEL_ID = os.getenv('DEV_CHANNEL_ID')
+LOG_CHANNEL_ID = os.getenv('LOG_CHANNEL_ID')
+TELEGRAM_WIDGETS_ENABLED = _env_bool('TELEGRAM_WIDGETS_ENABLED', False)
+DJANGO_SUPERUSER_USERNAME = os.getenv('DJANGO_SUPERUSER_USERNAME', 'admin')
+DJANGO_SUPERUSER_EMAIL = os.getenv('DJANGO_SUPERUSER_EMAIL', 'admin@example.com')
+DJANGO_SUPERUSER_PASSWORD = os.getenv('DJANGO_SUPERUSER_PASSWORD')
 
 # PostgreSQL backups use the existing KinoPub bot.  The target channel and
 # transport settings are deployment constants; only the Telegram API
@@ -547,20 +554,4 @@ if ENVIRONMENT == 'PROD':
 
 
 # --- Config Validation ---
-REQUIRED_SETTINGS = (
-    'GMAIL_EMAIL',
-    'GMAIL_PASSWORD',
-    'BOT_TOKEN',
-    'CODES_CHANNEL_ID',
-    'ALLOWED_SENDER',
-    'KINOPUB_LOGIN',
-    'KINOPUB_PASSWORD',
-)
-
-missing_settings = [key for key in REQUIRED_SETTINGS if not globals().get(key)]
-if missing_settings:
-    raise ImproperlyConfigured(
-        f'Missing required environment variables: {", ".join(missing_settings)}'
-    )
-
-logging.info('Configuration validated successfully.')
+logging.info('Base configuration loaded for %s.', ENVIRONMENT)

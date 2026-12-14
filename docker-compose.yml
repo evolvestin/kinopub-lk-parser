@@ -1,15 +1,19 @@
 services:
   init:
     image: busybox
-    command: sh -c "mkdir -p /data && chown -R 1000:1000 /data"
+    command: sh -c "mkdir -p /data /runtime-config && chown -R 1000:1000 /data /runtime-config"
     volumes:
       - ./data:/data
+      - runtime_config:/runtime-config
 
   db:
     image: postgres:17-alpine
     restart: unless-stopped
     shm_size: '256mb'
     env_file: .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kinopub_db}
+      POSTGRES_USER: ${POSTGRES_USER:-kinopub_user}
     command: postgres -c 'max_connections=100' -c 'shared_buffers=256MB' -c 'shared_preload_libraries=pg_stat_statements' -c 'pg_stat_statements.track=all'
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -40,11 +44,13 @@ services:
       - .:/app:delegated
       - /app/frontend_webapp/dist # Сохраняем билд фронта внутри контейнера
       - ./data:/data
+      - runtime_config:/runtime-config
     # Do not let app-init wait forever on an old PostgreSQL transaction.
     # A timed-out migration fails visibly instead of hanging the deployment.
     command: >
       sh -c "
         timeout --signal=TERM --kill-after=30s 900s python manage.py migrate --noinput &&
+        python manage.py sync_runtime_settings &&
         python manage.py collectstatic --noinput &&
         python manage.py createsuperuserifneeded
       "
@@ -68,6 +74,7 @@ services:
       - .:/app:delegated
       - /app/frontend_webapp/dist # Сохраняем билд фронта внутри контейнера
       - ./data:/data
+      - runtime_config:/runtime-config
       - telegram_bot_api_data:/var/lib/telegram-bot-api:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
@@ -75,7 +82,7 @@ services:
     command: >
       sh -c "
         python manage.py collectstatic --noinput &&
-        if [ \"$DJANGO_DEBUG\" = \"true\" ] || [ \"$DJANGO_DEBUG\" = \"True\" ]; then
+        if [ \"$ENVIRONMENT\" = \"DEV\" ]; then
           python manage.py runserver 0.0.0.0:8000;
         else
           gunicorn kinopub_parser.wsgi:application --bind 0.0.0.0:8000 --workers 3 --threads 2;
@@ -215,15 +222,17 @@ services:
     build:
       context: ./telegram_bot
     restart: unless-stopped
-    env_file: .env
     environment:
       - BACKEND_URL=http://web:8000
+      - ENVIRONMENT=${ENVIRONMENT:-DEV}
+    entrypoint: ["/bin/sh", "/app/entrypoint.sh"]
     depends_on:
       web:
         condition: service_healthy
     volumes:
       - ./shared:/app/shared
       - ./telegram_bot:/app
+      - runtime_config:/runtime-config:ro
     networks:
       - kinopub-net
 
@@ -233,22 +242,29 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        if [ -s /runtime-config/telegram-bot-api.env ]; then
+          set -a;
+          . /runtime-config/telegram-bot-api.env;
+          set +a;
+        fi
         if [ -z "$${TELEGRAM_API_ID:-}" ] || [ -z "$${TELEGRAM_API_HASH:-}" ]; then
-          echo "Local Telegram Bot API is disabled: TELEGRAM_API_ID/HASH are not configured";
+          echo "Telegram Bot API is disabled: runtime credentials are not configured";
           exec tail -f /dev/null;
         fi
         sed -i 's/^telegram-bot-api:x:101:101:/telegram-bot-api:x:1000:1000:/' /etc/passwd
         sed -i 's/^telegram-bot-api:x:101:/telegram-bot-api:x:1000:/' /etc/group
         exec /docker-entrypoint.sh
     environment:
-      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
-      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
       TELEGRAM_LOCAL: "1"
     volumes:
       - telegram_bot_api_data:/var/lib/telegram-bot-api
+      - runtime_config:/runtime-config:ro
       - ./data:/data
     tmpfs:
       - /tmp/telegram-bot-api:uid=1000,gid=1000,mode=1777
+    depends_on:
+      app-init:
+        condition: service_completed_successfully
     networks:
       - kinopub-net
 
@@ -294,13 +310,14 @@ services:
         aliases:
           - dynamic-vite-host.internal
     profiles:
-      - dev
+      - ${ENVIRONMENT:-DEV}
 
 volumes:
   pgdata:
     name: ${PG_VOLUME_NAME:-kinopub_parser_pgdata}
   telegram_bot_api_data:
     name: ${TELEGRAM_BOT_API_VOLUME_NAME:-kinopub_parser_telegram_bot_api}
+  runtime_config:
 
 networks:
   kinopub-net:

@@ -1,4 +1,4 @@
-import os
+import client
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
@@ -99,8 +99,8 @@ def get_show_card_keyboard(
     channel_url: str = None,
 ):
     base_url = (
-        os.getenv('WEBAPP_PUBLIC_URL')
-        or os.getenv('BACKEND_URL')
+        client.get_runtime_config('WEBAPP_PUBLIC_URL')
+        or client.get_runtime_config('BACKEND_URL')
         or 'http://localhost:8000'
     ).rstrip('/')
     webapp_url = f'{base_url}/webapp/?show_id={show_id}'

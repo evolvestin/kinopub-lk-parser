@@ -1,14 +1,10 @@
-import os
 from datetime import datetime
 
+import client
 from aiogram import Bot, types
 from services.bot_instance import BotInstance
 
 from shared.html_helper import blockquote, bold, code, html_secure
-
-# Получаем ID канала для логов из окружения
-ID_LOGS = os.getenv('LOG_CHANNEL_ID')
-
 
 class EntitiesToHTML:
     """Handles the conversion of message entities into HTML tags for formatting purposes."""
@@ -228,18 +224,19 @@ class TelegramLogger:
 
     async def send_log(self, text: str) -> None:
         """Sends the log text to the log channel."""
-        if not ID_LOGS:
+        log_channel_id = client.get_runtime_config('LOG_CHANNEL_ID')
+        if not log_channel_id:
             return
         try:
             # Simple chunking if needed, though usually short logs fit
             if len(text) > 4096:
                 for chunk in [text[i : i + 4096] for i in range(0, len(text), 4096)]:
                     await self.bot.send_message(
-                        ID_LOGS, chunk, parse_mode='HTML', disable_web_page_preview=True
+                        log_channel_id, chunk, parse_mode='HTML', disable_web_page_preview=True
                     )
             else:
                 await self.bot.send_message(
-                    ID_LOGS, text, parse_mode='HTML', disable_web_page_preview=True
+                    log_channel_id, text, parse_mode='HTML', disable_web_page_preview=True
                 )
         except Exception as e:
             print(f'Logger send error: {e}')
@@ -277,7 +274,7 @@ class TelegramLogger:
 
     async def process_message(self, message: types.Message) -> None:
         # Игнорируем сообщения в самом канале логов
-        if str(message.chat.id) == str(ID_LOGS):
+        if str(message.chat.id) == str(client.get_runtime_config('LOG_CHANNEL_ID')):
             return
 
         header_parts = [f'{self.get_header(message.chat, message.date)}:']

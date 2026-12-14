@@ -8,7 +8,8 @@ This script uses the IMAP IDLE protocol for near-instant notifications without c
 
 -   **Docker-Ready**: Runs as a lightweight, non-root container using `docker-compose`.
 -   **IMAP IDLE Support**: Receives new emails instantly without frequent polling.
--   **Secure Configuration**: All secrets and settings are managed via a `.env` file.
+-   **Configuration**: Environment-specific application settings live in the
+    `RuntimeSetting` table; `.env` contains bootstrap and deployment inputs.
 -   **Robust Error Handling**: Graceful shutdown on `SIGINT`/`SIGTERM`, and automatic reconnection with exponential backoff for network errors.
 -   **Health Checks**: Includes a built-in health check to ensure the service is running correctly, perfect for container orchestrators.
 -   **Customizable**: Easily change the sender, code format (regex), and target IMAP folder.
@@ -21,16 +22,9 @@ session cookies are stored in `/data/kinopub-http-sessions/` and survive
 container restarts and image rebuilds because the compose file mounts `./data`
 to `/data`.
 
-```ini
-# Current rollout mode: browser-only through Asset Hub
-KINOPUB_HTTP_ENABLED=false
-KINOPUB_BROWSER_FALLBACK_ENABLED=true
-KINOPUB_HTTP_IMPERSONATE=chrome
-
-# Set true later to enable HTTP first; Asset Hub remains the fallback
-KINOPUB_FORCE_BROWSER_FALLBACK=false
-KINOPUB_CODE_API_TOKEN=use-a-separate-long-random-token
-```
+The current production mode uses browser-only transport through Asset Hub.
+These switches and the KinoPub API credential are stored in the `PROD` rows of
+`RuntimeSetting`; change them in Django admin and restart the affected service.
 
 If the HTTP transport fails, the same operation is retried through Asset Hub.
 The fallback alert is rate-limited by `KINOPUB_BROWSER_FALLBACK_NOTIFY_TTL`
@@ -50,21 +44,22 @@ without the local backup index.
 
 Production checks for database changes and creates a backup at 08:30 and
 22:00 UTC. The dump stream is capped at 8 MiB/s by default and `pg_dump` runs
-with low CPU and idle I/O priority. Set `TELEGRAM_BACKUP_DUMP_MAX_MBPS` to
-adjust the rate; backups can take longer so foreground database work stays
+with low CPU and idle I/O priority. Adjust `TELEGRAM_BACKUP_DUMP_MAX_MBPS` in
+the current environment's `RuntimeSetting` rows to change the rate; backups can take longer so foreground database work stays
 responsive.
 
 See [docs/database-backups.md](docs/database-backups.md) for the schedule and
 load-control rationale, plus production measurement status.
 
-The local Telegram Bot API service is included in Compose by default and is
-required for the current 1,900 MiB part size. Add only these two Telegram API
-application credentials to `.env` when enabling the service:
+Environment-specific application settings are stored in the `RuntimeSetting`
+table. See [docs/runtime-configuration.md](docs/runtime-configuration.md) for
+environment selection, bootstrap/deployment values, and the plain-text secret
+handling rules.
 
-```ini
-TELEGRAM_API_ID=your_api_id
-TELEGRAM_API_HASH=your_api_hash
-```
+The local Telegram Bot API service is included in Compose by default and is
+required for the current 1,900 MiB part size. Its Telegram API application
+credentials (`TELEGRAM_API_ID` and `TELEGRAM_API_HASH`) are environment-specific
+rows in `RuntimeSetting` and are exported to its private runtime volume.
 
 Useful commands:
 

@@ -2731,6 +2731,27 @@ class RuntimeSettingAdmin(admin.ModelAdmin):
     def has_view_permission(self, request, obj=None):
         return request.user.is_superuser
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        from app.runtime_bootstrap import export_runtime_bootstrap_files
+
+        export_runtime_bootstrap_files(obj.environment)
+
+    def delete_model(self, request, obj):
+        environment = obj.environment
+        super().delete_model(request, obj)
+        from app.runtime_bootstrap import export_runtime_bootstrap_files
+
+        export_runtime_bootstrap_files(environment)
+
+    def delete_queryset(self, request, queryset):
+        environments = set(queryset.values_list('environment', flat=True))
+        super().delete_queryset(request, queryset)
+        from app.runtime_bootstrap import export_runtime_bootstrap_files
+
+        for environment in environments:
+            export_runtime_bootstrap_files(environment)
+
     def has_add_permission(self, request):
         return request.user.is_superuser
 

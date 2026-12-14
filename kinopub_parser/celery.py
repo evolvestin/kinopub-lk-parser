@@ -2,10 +2,24 @@ import os
 from logging.config import dictConfig
 
 from celery import Celery
-from celery.signals import setup_logging
+from celery.signals import beat_init, setup_logging, worker_process_init
 from django.conf import settings
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'kinopub_parser.settings')
+
+
+@worker_process_init.connect
+def load_worker_runtime_settings(**kwargs):
+    from app.runtime_config import load_runtime_settings
+
+    load_runtime_settings()
+
+
+@beat_init.connect
+def load_beat_runtime_settings(**kwargs):
+    from app.runtime_config import load_runtime_settings
+
+    load_runtime_settings()
 
 
 @setup_logging.connect

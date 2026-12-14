@@ -519,6 +519,26 @@ def bot_latest_backup(request):
 
 @csrf_exempt
 @protected_bot_api
+@require_http_methods(['GET'])
+def bot_runtime_config(request):
+    from app.models import RuntimeSetting
+    from app.runtime_config import BOT_PUBLIC_RUNTIME_KEYS
+
+    rows = RuntimeSetting.objects.filter(
+        environment=settings.ENVIRONMENT,
+        key__in=BOT_PUBLIC_RUNTIME_KEYS,
+        is_secret=False,
+    )
+    return JsonResponse(
+        {
+            'environment': settings.ENVIRONMENT,
+            'values': {row.key: row.typed_value() for row in rows},
+        }
+    )
+
+
+@csrf_exempt
+@protected_bot_api
 @require_http_methods(['POST'])
 def bot_toggle_claim(request):
     """

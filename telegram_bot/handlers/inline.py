@@ -1,5 +1,4 @@
 import hashlib
-import os
 
 import client
 from aiogram import F, Router
@@ -31,12 +30,12 @@ async def inline_share_handler(query: InlineQuery):
     # widget results for inline mode are test-server-only. The previous card
     # implementation is recoverable from commit c49ff7b.
     bot_username = await BotInstance().get_bot_username()
-    env = os.getenv('ENVIRONMENT', 'DEV')
+    env = client.get_runtime_config('ENVIRONMENT', 'DEV')
 
     # На проде используем прямой запуск Mini App (требует настройки в BotFather)
     # Формат: https://t.me/bot_username/app_name?startapp=query
     if env == 'PROD':
-        app_name = os.getenv('WEBAPP_SHORT_NAME', 'stats')
+        app_name = client.get_runtime_config('WEBAPP_SHORT_NAME', 'stats')
         url = f'https://t.me/{bot_username}/{app_name}?startapp=stat_{stat_id}'
         btn_text = 'Открыть статистику'
     else:
@@ -117,7 +116,7 @@ async def inline_search_handler(query: InlineQuery):
             show_id=show_id,
             title=title,
             original_title=original_title,
-            kinopub_link=os.getenv('SITE_AUX_URL'),
+            kinopub_link=client.get_runtime_config('SITE_AUX_URL'),
             year=year,
             show_type=item.get('type'),
             status=item.get('status'),
@@ -160,7 +159,8 @@ async def inline_search_handler(query: InlineQuery):
                         text='Открыть в приложении ↗',
                         url=(
                             f'https://t.me/{bot_username}/'
-                            f'{os.getenv("WEBAPP_SHORT_NAME", "stats")}?startapp=show_{show_id}'
+                            f'{client.get_runtime_config("WEBAPP_SHORT_NAME", "stats")}'
+                            f'?startapp=show_{show_id}'
                         ),
                     )
                 ]]

@@ -1,6 +1,5 @@
 import functools
 import logging
-import os
 
 import client
 import keyboards
@@ -116,7 +115,7 @@ async def _update_show_message(message, bot: Bot, user_id, show_id):
         show_id=show_data.get('id'),
         title=show_data.get('title', ''),
         original_title=show_data.get('original_title'),
-        kinopub_link=os.getenv('SITE_AUX_URL'),
+        kinopub_link=client.get_runtime_config('SITE_AUX_URL'),
         year=show_data.get('year'),
         show_type=show_data.get('type'),
         status=show_data.get('status'),
@@ -138,7 +137,7 @@ async def _update_show_message(message, bot: Bot, user_id, show_id):
     channel_url = None
     if role != UserRole.GUEST:
         msg_id = show_data.get('channel_message_id')
-        hist_channel_id = os.getenv('HISTORY_CHANNEL_ID', '')
+        hist_channel_id = client.get_runtime_config('HISTORY_CHANNEL_ID', '')
         if msg_id and hist_channel_id and hist_channel_id.startswith('-100'):
             channel_url = f'https://t.me/c/{hist_channel_id[4:]}/{msg_id}'
 

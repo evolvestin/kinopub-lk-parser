@@ -15,6 +15,10 @@ from app.telegram_backup import (
     download_manifest_backup,
     get_backup_command_file_id,
 )
+from app.runtime_bootstrap import (
+    export_runtime_bootstrap_files,
+    import_runtime_settings_snapshot,
+)
 
 
 class Command(LoggableBaseCommand):
@@ -35,7 +39,9 @@ class Command(LoggableBaseCommand):
     def handle(self, *args, **options):
         if not options.get('confirm', False):
             raise CommandError('Refusing restore: pass --confirm')
-        if not settings.TELEGRAM_BACKUP_ENABLED:
+        if not settings.TELEGRAM_BACKUP_ENABLED and not (
+            settings.BACKUP_BOT_TOKEN or settings.BOT_TOKEN
+        ):
             raise CommandError('Telegram backup is disabled')
 
         manifest_file_id = options['manifest_file_id']
@@ -47,27 +53,36 @@ class Command(LoggableBaseCommand):
 
         fd, path = tempfile.mkstemp(suffix='.dump')
         os.close(fd)
+        backup_token = settings.BACKUP_BOT_TOKEN or settings.BOT_TOKEN
         try:
             try:
                 if manifest_file_id:
-                    download_manifest_backup(manifest_file_id, path)
+                    download_manifest_backup(manifest_file_id, path, token=backup_token)
                 else:
                     try:
                         backup = self._select_backup(reference)
                     except CommandError:
                         if reference:
                             raise
-                        download_manifest_backup(get_backup_command_file_id(), path)
+                        download_manifest_backup(
+                            get_backup_command_file_id(token=backup_token), path, token=backup_token
+                        )
                     else:
                         if backup.manifest_file_id:
-                            download_manifest_backup(backup.manifest_file_id, path)
+                            download_manifest_backup(
+                                backup.manifest_file_id, path, token=backup_token
+                            )
                         elif reference:
-                            download_backup(backup, path)
+                            download_backup(backup, path, token=backup_token)
                         else:
                             try:
-                                download_manifest_backup(get_backup_command_file_id(), path)
+                                download_manifest_backup(
+                                    get_backup_command_file_id(token=backup_token),
+                                    path,
+                                    token=backup_token,
+                                )
                             except TelegramBackupError:
-                                download_backup(backup, path)
+                                download_backup(backup, path, token=backup_token)
             except TelegramBackupError as error:
                 raise CommandError(f'Telegram restore download failed: {error}') from error
 
@@ -95,6 +110,9 @@ class Command(LoggableBaseCommand):
             )
             if result.returncode:
                 raise CommandError('pg_restore failed: ' + result.stderr[-500:])
+            restored_settings = import_runtime_settings_snapshot(settings.ENVIRONMENT)
+            export_runtime_bootstrap_files(settings.ENVIRONMENT)
+            self.stdout.write(f'Restored {restored_settings} local runtime setting(s)')
             self.stdout.write(self.style.SUCCESS('Restore complete'))
         finally:
             if os.path.exists(path):

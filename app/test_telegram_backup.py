@@ -26,7 +26,7 @@ class FakeTelegramClient:
     captions = {}
     deleted_message_ids = []
 
-    def __init__(self):
+    def __init__(self, *args, **kwargs):
         self.next_message_id = 100
 
     def send_document(self, path, *, filename, caption=''):

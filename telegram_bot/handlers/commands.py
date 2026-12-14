@@ -1,4 +1,3 @@
-import os
 import re
 import time
 
@@ -56,7 +55,7 @@ async def bot_command_start_private(message: Message, bot: Bot, command: Command
         if args.startswith('stat_'):
             stat_id = args.replace('stat_', '')
             base_url = (
-                os.getenv('WEBAPP_PUBLIC_URL')
+                client.get_runtime_config('WEBAPP_PUBLIC_URL')
                 or os.getenv('BACKEND_URL')
                 or 'http://localhost:8000'
             )
@@ -237,7 +236,7 @@ async def bot_command_start_private(message: Message, bot: Bot, command: Command
     keyboard = None
     if success:
         base_url = (
-            os.getenv('WEBAPP_PUBLIC_URL')
+            client.get_runtime_config('WEBAPP_PUBLIC_URL')
             or os.getenv('BACKEND_URL')
             or 'http://localhost:8000'
         )
@@ -269,7 +268,11 @@ async def bot_command_start_private(message: Message, bot: Bot, command: Command
 
 
 async def handle_privacy_command(message: Message, bot: Bot):
-    base_url = os.getenv('WEBAPP_PUBLIC_URL') or os.getenv('BACKEND_URL') or 'http://localhost:8000'
+    base_url = (
+        client.get_runtime_config('WEBAPP_PUBLIC_URL')
+        or client.get_runtime_config('BACKEND_URL')
+        or 'http://localhost:8000'
+    )
     await MessageSender(bot).send_message(
         chat_id=message.chat.id,
         text=f'Политика конфиденциальности: {html_secure(base_url.rstrip("/") + "/privacy/")}',
@@ -316,7 +319,7 @@ async def _send_history_report(
     if not history:
         text_blocks.append('Просмотров нет.')
     else:
-        channel_id = os.getenv('HISTORY_CHANNEL_ID')
+        channel_id = client.get_runtime_config('HISTORY_CHANNEL_ID')
         for item in history:
             date_str = item['date']
             view_id = item.get('id')
@@ -403,7 +406,7 @@ async def _send_show_card(
             show_id=show_id,
             title=show_data.get('title', ''),
             original_title=show_data.get('original_title'),
-            kinopub_link=os.getenv('SITE_AUX_URL'),
+            kinopub_link=client.get_runtime_config('SITE_AUX_URL'),
             year=show_data.get('year'),
             show_type=show_data.get('type'),
             status=show_data.get('status'),
@@ -602,8 +605,8 @@ async def handle_history_action_command(message: Message, bot: Bot):
 
 async def handle_stats_command(message: Message, bot: Bot):
     base_url = (
-        os.getenv('WEBAPP_PUBLIC_URL')
-        or os.getenv('BACKEND_URL')
+        client.get_runtime_config('WEBAPP_PUBLIC_URL')
+        or client.get_runtime_config('BACKEND_URL')
         or 'http://localhost:8000'
     )
 

@@ -13,6 +13,19 @@ BOT_TOKEN = os.getenv('BOT_TOKEN')
 HEADERS = {'X-Bot-Token': BOT_TOKEN, 'Content-Type': 'application/json'}
 BACKEND_REQUEST_TIMEOUT = float(os.getenv('BACKEND_REQUEST_TIMEOUT', '15'))
 BACKEND_REQUEST_RETRIES = max(1, int(os.getenv('BACKEND_REQUEST_RETRIES', '2')))
+RUNTIME_CONFIG = {}
+
+
+def get_runtime_config(key: str, default=None):
+    return RUNTIME_CONFIG.get(key, os.getenv(key, default))
+
+
+async def load_runtime_config() -> None:
+    data = await _execute_request('config/')
+    if data and isinstance(data.get('values'), dict):
+        RUNTIME_CONFIG.update(data['values'])
+        if data.get('environment'):
+            RUNTIME_CONFIG['ENVIRONMENT'] = data['environment']
 
 
 async def _execute_request(

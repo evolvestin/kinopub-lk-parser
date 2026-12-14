@@ -179,10 +179,15 @@ async def main():
     """
     # Initialize Bot Instance
     bot = BotInstance().main_bot
+    await client.load_runtime_config()
 
     # Register handlers
     dispatcher = Dispatcher()
-    widgets_enabled = os.getenv('TELEGRAM_WIDGETS_ENABLED', '').lower() in ('1', 'true', 'yes')
+    widgets_enabled = str(client.get_runtime_config('TELEGRAM_WIDGETS_ENABLED', '')).lower() in (
+        '1',
+        'true',
+        'yes',
+    )
     if widgets_enabled:
         dispatcher.update.outer_middleware(WidgetQueryMiddleware())
     dispatcher.update.outer_middleware(LoggingMiddleware())

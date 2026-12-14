@@ -526,7 +526,9 @@ def upload_backup(path: str, *, source_filename: str | None = None) -> TelegramB
             shutil.rmtree(workdir, ignore_errors=True)
 
 
-def download_backup(backup: TelegramBackup, destination: str) -> None:
+def download_backup(
+    backup: TelegramBackup, destination: str, *, token: str | None = None
+) -> None:
     parts = list(backup.parts.order_by('part_number'))
     if (
         backup.status != TelegramBackup.Status.UPLOADED
@@ -535,7 +537,7 @@ def download_backup(backup: TelegramBackup, destination: str) -> None:
         or [part.part_number for part in parts] != list(range(1, backup.part_count + 1))
     ):
         raise TelegramBackupError(f'Telegram backup {backup.id} is not complete')
-    client = TelegramBotApi()
+    client = TelegramBotApi(token=token)
     os.makedirs(settings.TELEGRAM_BACKUP_SHARED_DIR, exist_ok=True)
     tempdir = tempfile.mkdtemp(
         prefix=f'restore-{backup.id}-', dir=settings.TELEGRAM_BACKUP_SHARED_DIR
@@ -636,9 +638,11 @@ def load_manifest(path: str | os.PathLike[str]) -> dict:
     }
 
 
-def download_manifest_backup(manifest_file_id: str, destination: str) -> None:
+def download_manifest_backup(
+    manifest_file_id: str, destination: str, *, token: str | None = None
+) -> None:
     manifest_file_id = _validate_manifest_file_id(manifest_file_id)
-    client = TelegramBotApi()
+    client = TelegramBotApi(token=token)
     os.makedirs(settings.TELEGRAM_BACKUP_SHARED_DIR, exist_ok=True)
     tempdir = tempfile.mkdtemp(prefix='restore-manifest-', dir=settings.TELEGRAM_BACKUP_SHARED_DIR)
     try:
@@ -668,8 +672,8 @@ def download_manifest_backup(manifest_file_id: str, destination: str) -> None:
         shutil.rmtree(tempdir, ignore_errors=True)
 
 
-def get_backup_command_file_id() -> str:
+def get_backup_command_file_id(*, token: str | None = None) -> str:
     """Read the recovery copy saved in the permanent admin's /backup command."""
     from shared.constants import PERMANENT_ADMIN_IDS
 
-    return TelegramBotApi().get_backup_command_description(min(PERMANENT_ADMIN_IDS))
+    return TelegramBotApi(token=token).get_backup_command_description(min(PERMANENT_ADMIN_IDS))
