@@ -52,7 +52,6 @@ class Command(LoggableBaseCommand):
 
         target_dates = self._resolve_dump_dates(dump_date_str)
 
-        initial_db_count = Show.objects.count()
         existing_tmdb_ids = set(
             Show.objects.filter(tmdb_id__isnull=False).values_list('tmdb_id', 'type')
         )
@@ -62,7 +61,6 @@ class Command(LoggableBaseCommand):
         total_already_existed = 0
         start_time = time.time()
 
-        logging.info(f'Initial shows count in DB: {initial_db_count}')
         logging.info(f'Existing TMDB IDs in DB: {len(existing_tmdb_ids)}')
 
         for m_type in types_to_process:
@@ -86,14 +84,12 @@ class Command(LoggableBaseCommand):
             total_added += added
             total_already_existed += existed
 
-        final_db_count = Show.objects.count()
         elapsed_time = round(time.time() - start_time, 2)
 
         logging.info(
             f'IMPORT SUMMARY REPORT | Execution Time: {elapsed_time}s | '
-            f'Initial Shows: {initial_db_count} | Read from Dump: {total_processed_dump} | '
-            f'Already Existed: {total_already_existed} | New Added: {total_added} | '
-            f'Final Shows: {final_db_count}'
+            f'Read from Dump: {total_processed_dump} | '
+            f'Already Existed: {total_already_existed} | New Added: {total_added}'
         )
 
     def _resolve_dump_dates(self, custom_date_str: str | None) -> list[str]:

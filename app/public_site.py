@@ -126,7 +126,7 @@ def _catalog_stats():
     return cache.get_or_set(
         f'public_catalog_type_counts:{db_name}',
         lambda: {'total': Show.objects.count()},
-        3600,
+        21600,
     )
 
 
