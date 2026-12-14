@@ -15,8 +15,10 @@ two recovery points on days with database changes.
 ## Load control
 
 `pg_dump` reads a consistent database snapshot and writes a compressed custom
-archive. A full dump can compete with normal database work for reads and I/O.
-The revised path addresses that in three ways:
+archive. Public article images are immutable site source files tracked in Git,
+so they are restored by checking out the deployed revision rather than copied
+into each database backup. A full dump can compete with normal database work
+for reads and I/O. The revised path addresses that in three ways:
 
 - The dump stream is capped at **8 MiB/s** by default. A slower reader
   back-pressures `pg_dump` and its PostgreSQL connection, smoothing the read

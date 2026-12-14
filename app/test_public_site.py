@@ -283,6 +283,33 @@ class PublicSiteTests(TestCase):
         self.assertContains(page, 'Появятся сохранённые папки.')
         self.assertContains(page, 'Шаг первый')
 
+    def test_article_asset_view_serves_git_checked_in_files(self):
+        paths = (
+            (
+                '/articles/assets/add-show-to-favorites/0faf00da53d44ed987d28ed82fbefe0b.jpg',
+                'image/jpeg',
+            ),
+            (
+                '/articles/assets/add-show-to-favorites/add-favorite-01-search-ready-mobile.png',
+                'image/png',
+            ),
+        )
+        for path, content_type in paths:
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response['Content-Type'], content_type)
+                self.assertGreater(sum(len(chunk) for chunk in response.streaming_content), 0)
+
+    @override_settings(PUBLIC_ARTICLE_API_TOKEN='example-test-token')
+    def test_article_asset_upload_endpoint_is_retired(self):
+        response = self.client.post(
+            '/api/internal/articles/assets/example/',
+            {},
+            HTTP_AUTHORIZATION='Bearer example-test-token',
+        )
+        self.assertEqual(response.status_code, 410)
+
     def test_visit_events_count_pageviews_and_time(self):
         session = str(uuid.uuid4())
         for event, seconds in [('pageview', 0), ('tick', 15), ('pageview', 0)]:

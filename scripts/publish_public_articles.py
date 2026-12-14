@@ -1,8 +1,8 @@
 """Publish JSON article files through the protected public article API."""
 import argparse
 import json
-import mimetypes
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -23,23 +23,10 @@ def request(url, method, token, body, content_type):
         raise RuntimeError(f"Article API returned HTTP {exc.code}") from None
 
 
-def multipart_image(url, token, filename):
-    boundary = "----KinoPubObserverArticleUploadBoundary"
-    mime = mimetypes.guess_type(filename.name)[0] or "application/octet-stream"
-    image = filename.read_bytes()
-    body = (
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="image"; filename="{filename.name}"\r\n'
-        f"Content-Type: {mime}\r\n\r\n"
-    ).encode() + image + f"\r\n--{boundary}--\r\n".encode()
-    result = request(url, "POST", token, body, f"multipart/form-data; boundary={boundary}")
-    return result["src"]
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", default="content/public-articles")
-    parser.add_argument("--assets-dir", default="data/public-articles-source")
+    parser.add_argument("--assets-dir", default="content/public-articles/assets")
     parser.add_argument("--base-url", default=os.getenv("PUBLIC_ARTICLE_BASE_URL", "http://127.0.0.1:8000"))
     parser.add_argument("--slug", help="Publish one article by its filename slug")
     args = parser.parse_args()
@@ -66,23 +53,31 @@ def main():
         article = json.loads(path.read_text(encoding="utf-8"))
         slug = path.stem
 
-        def upload_asset(image):
+        def resolve_asset(image):
             if not isinstance(image, dict):
                 return
             source = image.get("src", "")
             if source.startswith("asset:"):
-                local_image = assets / source.removeprefix("asset:")
+                filename = source.removeprefix("asset:")
+                if (
+                    not re.fullmatch(
+                        r"[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:png|jpe?g|webp)",
+                        filename,
+                        re.IGNORECASE,
+                    )
+                    or ".." in filename
+                ):
+                    raise ValueError(f"Invalid committed article asset path in {slug}")
+                local_image = assets / slug / filename
                 if not local_image.is_file():
                     raise FileNotFoundError(f"Article image not found: {local_image}")
-                image["src"] = multipart_image(
-                    f"{base}/api/internal/articles/assets/{slug}/", token, local_image
-                )
+                image["src"] = f"/articles/assets/{slug}/{filename}"
 
         for block in article.get("content_blocks", []):
-            upload_asset(block)
+            resolve_asset(block)
             # Procedure screenshots are nested on their matching step, so each
-            # action keeps its own evidence and the same protected asset flow.
-            upload_asset(block.get("image"))
+            # action keeps its own evidence and a stable, Git-backed URL.
+            resolve_asset(block.get("image"))
         request(
             f"{base}/api/internal/articles/{slug}/",
             "PUT",

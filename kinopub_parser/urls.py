@@ -33,7 +33,7 @@ urlpatterns = proxy_patterns + [
     path('sitemap-shows-<int:page>.xml', public_site.sitemap_shows, name='public_sitemap_shows'),
     path('api/internal/articles/<slug:slug>/', public_site.article_api),
     path('api/internal/articles/assets/<slug:slug>/', public_site.article_asset_api),
-    re_path(r'^articles/assets/(?P<slug>[a-z0-9-]+)/(?P<filename>[a-f0-9-]+\.(?:png|jpg|webp))$', public_site.article_asset),
+    re_path(r'^articles/assets/(?P<slug>[a-z0-9-]+)/(?P<filename>[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:png|jpe?g|webp))$', public_site.article_asset),
     path('api/public/visit/', public_site.visit_event),
     path('health/', public_fast_health, name='public_fast_health'),
     path('metrics/', views.metrics, name='metrics'),

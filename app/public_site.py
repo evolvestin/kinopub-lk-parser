@@ -399,30 +399,16 @@ def _article_token_valid(request):
 def article_asset_api(request, slug):
     if not _article_token_valid(request):
         return JsonResponse({'error': 'Unauthorized'}, status=401)
-    uploaded = request.FILES.get('image')
-    if not uploaded or uploaded.size > 12 * 1024 * 1024:
-        return JsonResponse({'error': 'Image required; maximum size is 12 MB'}, status=400)
-    signature = uploaded.read(12)
-    uploaded.seek(0)
-    image_types = ((b'\x89PNG\r\n\x1a\n', 'png', 'image/png'), (b'\xff\xd8\xff', 'jpg', 'image/jpeg'))
-    image = next(((ext, mime) for magic, ext, mime in image_types if signature.startswith(magic)), None)
-    if not image and signature[:4] == b'RIFF' and signature[8:12] == b'WEBP':
-        image = ('webp', 'image/webp')
-    if not image:
-        return JsonResponse({'error': 'Only PNG, JPEG and WebP images are supported'}, status=400)
-    filename = f'{uuid.uuid4().hex}.{image[0]}'
-    directory = Path(settings.PUBLIC_ARTICLE_MEDIA_ROOT) / slug
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / filename
-    with target.open('wb') as output:
-        for chunk in uploaded.chunks():
-            output.write(chunk)
-    return JsonResponse({'src': f'/articles/assets/{slug}/{filename}', 'content_type': image[1]}, status=201)
+    return JsonResponse(
+        {'error': 'Article images are versioned in Git; publish their committed paths instead.'},
+        status=410,
+    )
 
 
 def article_asset(request, slug, filename):
-    path = Path(settings.PUBLIC_ARTICLE_MEDIA_ROOT) / slug / filename
-    if not path.is_file():
+    root = Path(settings.PUBLIC_ARTICLE_MEDIA_ROOT).resolve()
+    path = (root / slug / filename).resolve()
+    if root not in path.parents or not path.is_file():
         raise Http404
     response = FileResponse(path.open('rb'), content_type=mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
     response['Cache-Control'] = 'public, max-age=31536000, immutable'
