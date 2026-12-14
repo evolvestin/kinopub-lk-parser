@@ -44,7 +44,7 @@ class CustomAdminSite(admin.AdminSite):
         # Определение категорий
         categories = [
             {
-                'name': '⚙️ Система и Задачи',
+                'name': '⚙️ System & Tasks',
                 'app_label': 'system',
                 'models': [
                     {

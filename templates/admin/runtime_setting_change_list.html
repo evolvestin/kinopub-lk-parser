@@ -1,0 +1,67 @@
+{% extends "admin/change_list.html" %}
+{% load static %}
+
+{% block extrastyle %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'css/runtime-settings-admin.css' %}">
+{% endblock %}
+
+{% block result_list %}
+<section class="runtime-settings-panel" aria-label="Runtime settings comparison">
+    <div class="runtime-settings-heading">
+        <div>
+            <h2>Environment comparison</h2>
+            <p>Compare and edit each setting for Local and Production side by side.</p>
+        </div>
+        <span class="runtime-settings-count">{{ runtime_setting_groups|length }} settings</span>
+    </div>
+
+    <div class="runtime-settings-table-wrap">
+        <table class="runtime-settings-table">
+            <thead>
+                <tr>
+                    <th scope="col">Setting</th>
+                    <th scope="col">Local <span>DEV</span></th>
+                    <th scope="col">Production <span>PROD</span></th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Updated</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for group in runtime_setting_groups %}
+                <tr>
+                    <th scope="row" class="runtime-setting-name">
+                        {% if group.local %}
+                        <a href="{{ group.local.edit_url }}">{{ group.key }}</a>
+                        {% elif group.production %}
+                        <a href="{{ group.production.edit_url }}">{{ group.key }}</a>
+                        {% else %}
+                        <code>{{ group.key }}</code>
+                        {% endif %}
+                        <small>{{ group.description|default:"No description" }}</small>
+                    </th>
+                    <td>{% include "admin/includes/runtime_setting_value.html" with setting=group.local setting_key=group.key %}</td>
+                    <td>{% include "admin/includes/runtime_setting_value.html" with setting=group.production setting_key=group.key %}</td>
+                    <td>
+                        <span class="runtime-type-badge">{{ group.value_type }}</span>
+                        {% if group.is_secret %}<span class="runtime-secret-badge">Secret</span>{% endif %}
+                    </td>
+                    <td class="runtime-updated">{{ group.updated_at|date:"Y-m-d H:i" }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5" class="runtime-empty-state">No settings match this search.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}
+
+{% block pagination %}{% endblock %}
+
+{% block extrajs %}
+{{ block.super }}
+<script src="{% static 'js/runtime-settings-admin.js' %}" defer></script>
+{% endblock %}

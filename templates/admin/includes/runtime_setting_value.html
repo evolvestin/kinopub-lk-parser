@@ -1,0 +1,28 @@
+<div class="runtime-setting-value-cell">
+    {% if setting %}
+        {% if setting.uses_fallback %}<span class="runtime-fallback-badge">Using Production</span>{% endif %}
+        {% if setting.is_secret %}
+            {% if setting.has_value %}
+            <div class="runtime-secret-control">
+                <code class="runtime-secret-value" data-hidden-value="true">••••••••</code>
+                <button
+                    class="runtime-reveal-button"
+                    type="button"
+                    data-reveal-url="{{ setting.reveal_url }}"
+                    aria-label="Reveal secret value for {{ setting_key }}"
+                >
+                    <span class="runtime-button-icon" aria-hidden="true">◉</span>
+                    <span>Reveal</span>
+                </button>
+            </div>
+            {% else %}
+            <span class="runtime-no-value">Empty</span>
+            {% endif %}
+        {% else %}
+            <code class="runtime-plain-value">{{ setting.value|default:"—" }}</code>
+        {% endif %}
+        <a class="runtime-edit-link" href="{{ setting.edit_url }}">Edit</a>
+    {% else %}
+        <span class="runtime-not-set">Not set</span>
+    {% endif %}
+</div>

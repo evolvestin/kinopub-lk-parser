@@ -25,7 +25,8 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Cast, Coalesce
-from django.http import HttpResponseRedirect
+from django.http import HttpResponseRedirect, JsonResponse
+from django.shortcuts import get_object_or_404
 from django.template.loader import render_to_string
 from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join
@@ -2715,15 +2716,92 @@ class TelegramBackupAdmin(admin.ModelAdmin):
 
 @admin.register(RuntimeSetting, site=admin_site)
 class RuntimeSettingAdmin(admin.ModelAdmin):
-    list_display = ('environment', 'key', 'value_type', 'is_secret', 'updated_at')
-    list_filter = ('environment', 'value_type', 'is_secret')
+    change_list_template = 'admin/runtime_setting_change_list.html'
+    list_display = ('key', 'value_type', 'is_secret', 'updated_at')
+    list_filter = ('value_type', 'is_secret')
     search_fields = ('key', 'description')
-    ordering = ('environment', 'key')
+    ordering = ('key',)
+    list_per_page = 200
     readonly_fields = ('updated_at',)
     fieldsets = (
-        ('Настройка', {'fields': ('environment', 'key', 'value_type', 'value', 'is_secret')}),
-        ('Описание', {'fields': ('description', 'updated_at')}),
+        (
+            'Setting',
+            {
+                'fields': (
+                    'key',
+                    'production_value',
+                    'development_value',
+                    'value_type',
+                    'is_secret',
+                )
+            },
+        ),
+        ('Metadata', {'fields': ('description', 'updated_at')}),
     )
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                'reveal/<int:object_id>/',
+                self.admin_site.admin_view(self.reveal_value),
+                name='reveal_value',
+            )
+        ]
+        return custom_urls + super().get_urls()
+
+    def changelist_view(self, request, extra_context=None):
+        response = super().changelist_view(request, extra_context=extra_context)
+        context = getattr(response, 'context_data', None)
+        if context is None:
+            return response
+
+        changelist = context.get('cl')
+        groups = {}
+        if changelist is not None:
+            for setting in changelist.queryset.order_by('key'):
+                edit_url = reverse('admin:app_runtimesetting_change', args=(setting.pk,))
+                group = {
+                    'key': setting.key,
+                    'description': setting.description,
+                    'value_type': setting.get_value_type_display(),
+                    'is_secret': setting.is_secret,
+                    'updated_at': setting.updated_at,
+                    'edit_url': edit_url,
+                }
+                for label, environment in (('local', 'DEV'), ('production', 'PROD')):
+                    value = setting.value_for_environment(environment)
+                    group[label] = {
+                        'value': '' if setting.is_secret else value,
+                        'is_secret': setting.is_secret,
+                        'has_value': bool(value),
+                        'uses_fallback': label == 'local' and not setting.development_value,
+                        'edit_url': edit_url,
+                        'reveal_url': (
+                            reverse('admin:reveal_value', args=(setting.pk,))
+                            + f'?environment={environment}'
+                        ),
+                    }
+                groups[setting.key] = group
+
+        context['runtime_setting_groups'] = list(groups.values())
+        return response
+
+    def reveal_value(self, request, object_id):
+        if request.method != 'GET':
+            return JsonResponse({'error': 'Method not allowed'}, status=405)
+        if not request.user.is_superuser:
+            return JsonResponse({'error': 'Permission denied'}, status=403)
+
+        setting = get_object_or_404(RuntimeSetting, pk=object_id)
+        if not setting.is_secret:
+            return JsonResponse({'error': 'This setting is not secret'}, status=400)
+
+        environment = request.GET.get('environment', 'PROD')
+        if environment not in {'DEV', 'PROD'}:
+            return JsonResponse({'error': 'Invalid environment'}, status=400)
+        response = JsonResponse({'value': setting.value_for_environment(environment)})
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
     def has_module_permission(self, request):
         return request.user.is_superuser
@@ -2735,22 +2813,19 @@ class RuntimeSettingAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
         from app.runtime_bootstrap import export_runtime_bootstrap_files
 
-        export_runtime_bootstrap_files(obj.environment)
+        export_runtime_bootstrap_files(settings.ENVIRONMENT)
 
     def delete_model(self, request, obj):
-        environment = obj.environment
         super().delete_model(request, obj)
         from app.runtime_bootstrap import export_runtime_bootstrap_files
 
-        export_runtime_bootstrap_files(environment)
+        export_runtime_bootstrap_files(settings.ENVIRONMENT)
 
     def delete_queryset(self, request, queryset):
-        environments = set(queryset.values_list('environment', flat=True))
         super().delete_queryset(request, queryset)
         from app.runtime_bootstrap import export_runtime_bootstrap_files
 
-        for environment in environments:
-            export_runtime_bootstrap_files(environment)
+        export_runtime_bootstrap_files(settings.ENVIRONMENT)
 
     def has_add_permission(self, request):
         return request.user.is_superuser

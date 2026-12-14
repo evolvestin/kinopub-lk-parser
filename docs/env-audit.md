@@ -38,8 +38,9 @@ from this document.
 
 ## Configuration ownership
 
-- **Database, per environment:** runtime application credentials and toggles,
-  channel IDs, site URLs, backup behavior, timeouts, and UI options. The
+- **Database, one row per key:** runtime application credentials and toggles,
+  channel IDs, site URLs, backup behavior, timeouts, and UI options. Each row
+  has a Production value and an optional Local override. The
   `is_secret` marker identifies sensitive values; storage is plain text.
 - **Application constants:** stable internal endpoints, fixed paths within
   containers, and values shared by environments. Do not put environment
@@ -54,6 +55,6 @@ from this document.
 The database-backed runtime configuration is deployed after the settings rows
 were seeded and verified. Keep deployment/bootstrap values in each host's
 `.env`; keep application credentials, channel IDs, URLs, and feature switches
-in that environment's `RuntimeSetting` rows. Before changing a host `.env`,
+in `RuntimeSetting` values. Before changing a host `.env`,
 confirm the corresponding database values are present and that the deployed
 revision loads them during startup.

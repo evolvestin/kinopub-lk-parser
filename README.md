@@ -59,7 +59,7 @@ handling rules.
 The local Telegram Bot API service is included in Compose by default and is
 required for the current 1,900 MiB part size. Its Telegram API application
 credentials (`TELEGRAM_API_ID` and `TELEGRAM_API_HASH`) are environment-specific
-rows in `RuntimeSetting` and are exported to its private runtime volume.
+values in `RuntimeSetting` and are exported to its private runtime volume.
 
 Useful commands:
 

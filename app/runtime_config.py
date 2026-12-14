@@ -105,16 +105,17 @@ def load_runtime_settings():
     try:
         from app.models import RuntimeSetting
 
-        rows = RuntimeSetting.objects.filter(environment=environment)
+        rows = RuntimeSetting.objects.all()
         loaded = 0
         for row in rows:
             expected_type = RUNTIME_SETTING_TYPES.get(row.key)
             if expected_type is None or row.value_type != expected_type:
                 continue
-            if row.key == 'SECRET_KEY' and row.value == _INSECURE_DJANGO_SECRET:
+            selected_value = row.value_for_environment(environment)
+            if row.key == 'SECRET_KEY' and selected_value == _INSECURE_DJANGO_SECRET:
                 continue
             try:
-                value = row.typed_value()
+                value = row.typed_value(environment)
             except (TypeError, ValueError):
                 logging.getLogger(__name__).warning(
                     'Ignoring runtime setting with invalid type: %s', row.key

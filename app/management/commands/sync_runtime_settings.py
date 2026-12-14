@@ -30,14 +30,15 @@ class Command(BaseCommand):
             else:
                 stored_value = str(value)
 
+            defaults = {
+                'production_value': stored_value if environment == 'PROD' else '',
+                'development_value': stored_value if environment == 'DEV' else '',
+                'value_type': value_type,
+                'is_secret': key in SECRET_RUNTIME_SETTINGS,
+            }
             _setting, was_created = RuntimeSetting.objects.get_or_create(
-                environment=environment,
                 key=key,
-                defaults={
-                    'value': stored_value,
-                    'value_type': value_type,
-                    'is_secret': key in SECRET_RUNTIME_SETTINGS,
-                },
+                defaults=defaults,
             )
             created += int(was_created)
 

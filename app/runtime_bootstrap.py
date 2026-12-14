@@ -30,18 +30,20 @@ def _atomic_write(path: Path, content: str) -> None:
 
 
 def export_runtime_bootstrap_files(environment=None):
-    """Atomically export service credentials and a local settings recovery copy.
+    """Atomically export service credentials and local override recovery data.
 
-    The recovery copy preserves DEV rows when a local database is replaced by a
-    PROD backup. All files contain plaintext secrets and stay on a private
+    The recovery copy preserves DEV overrides when a local database is replaced
+    by a PROD backup. All files contain plaintext secrets and stay on a private
     Docker volume; values never go to command output or logs.
     """
     from app.models import RuntimeSetting
 
     environment = environment or settings.ENVIRONMENT
-    rows = list(RuntimeSetting.objects.filter(environment=environment).order_by('key'))
+    rows = list(RuntimeSetting.objects.order_by('key'))
     settings_by_key = {
-        row.key: row.value for row in rows if row.key in BOOTSTRAP_KEYS and row.is_secret
+        row.key: row.value_for_environment(environment)
+        for row in rows
+        if row.key in BOOTSTRAP_KEYS and row.is_secret
     }
     RUNTIME_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -54,11 +56,12 @@ def export_runtime_bootstrap_files(environment=None):
         _atomic_write(RUNTIME_CONFIG_DIR / filename, content)
 
     snapshot = {
-        'environment': environment,
+        'version': 2,
+        'environment': 'DEV',
         'settings': [
             {
                 'key': row.key,
-                'value': row.value,
+                'development_value': row.development_value,
                 'value_type': row.value_type,
                 'is_secret': row.is_secret,
                 'description': row.description,
@@ -67,7 +70,7 @@ def export_runtime_bootstrap_files(environment=None):
         ],
     }
     _atomic_write(
-        RUNTIME_CONFIG_DIR / f'runtime-settings-{environment}.json',
+        RUNTIME_CONFIG_DIR / 'runtime-settings-DEV.json',
         json.dumps(snapshot, ensure_ascii=False, indent=2),
     )
 
@@ -78,12 +81,14 @@ def import_runtime_settings_snapshot(environment=None):
     from app.runtime_config import RUNTIME_SETTING_TYPES, SECRET_RUNTIME_SETTINGS
 
     environment = environment or settings.ENVIRONMENT
-    snapshot_path = RUNTIME_CONFIG_DIR / f'runtime-settings-{environment}.json'
+    if environment != 'DEV':
+        return 0
+    snapshot_path = RUNTIME_CONFIG_DIR / 'runtime-settings-DEV.json'
     try:
         snapshot = json.loads(snapshot_path.read_text(encoding='utf-8'))
     except (OSError, json.JSONDecodeError):
         return 0
-    if not isinstance(snapshot, dict) or snapshot.get('environment') != environment or not isinstance(
+    if not isinstance(snapshot, dict) or snapshot.get('environment') != 'DEV' or not isinstance(
         snapshot.get('settings'), list
     ):
         return 0
@@ -94,7 +99,10 @@ def import_runtime_settings_snapshot(environment=None):
             continue
         key = item.get('key')
         value_type = item.get('value_type')
-        value = item.get('value')
+        value = item.get('development_value')
+        if value is None and item.get('environment') == 'DEV':
+            # Read snapshots made before runtime settings were consolidated.
+            value = item.get('value')
         is_secret = item.get('is_secret')
         description = item.get('description', '')
         if (
@@ -107,10 +115,9 @@ def import_runtime_settings_snapshot(environment=None):
         ):
             continue
         RuntimeSetting.objects.update_or_create(
-            environment=environment,
             key=key,
             defaults={
-                'value': value,
+                'development_value': value,
                 'value_type': value_type,
                 'is_secret': is_secret,
                 'description': description,
