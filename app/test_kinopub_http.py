@@ -329,6 +329,58 @@ class KinopubHttpDriverTests(SimpleTestCase):
         self.assertEqual(excluded_ids[0], set())
         self.assertTrue(all(ids == {42} for ids in excluded_ids[1:]))
 
+    @override_settings(KINOPUB_HTTP_LOGIN_TIMEOUT_SECONDS=0.01, CODE_LIFETIME_MINUTES=15)
+    @patch('app.kinopub_http.cache.add', return_value=False)
+    @patch('app.kinopub_http.time.sleep')
+    def test_http_2fa_code_claimed_by_another_worker_is_not_submitted(
+        self, _sleep, claim_code
+    ):
+        driver = self._driver_for_html(
+            '<form id="login-form" method="post" action="/user/login">'
+            '<input name="login-form[formcode]">'
+            '<button type="submit">Войти</button></form>'
+        )
+        driver.base_url = 'https://kinopub.test/'
+        driver._last_response = type('Response', (), {'status_code': 200})()
+        code = type(
+            'CodeStub',
+            (),
+            {
+                'id': 43,
+                'code': '654321',
+                'created_at': timezone.now(),
+                'received_at': timezone.now(),
+            },
+        )()
+        requests = []
+
+        class QuerySetStub:
+            def __init__(self):
+                self.excluded_ids = set()
+
+            def exclude(self, id__in):
+                self.excluded_ids = set(id__in)
+                return self
+
+            def order_by(self, *_args):
+                return self
+
+            def first(self):
+                return code if not self.excluded_ids else None
+
+        driver._request = lambda _url, method='GET', **_kwargs: requests.append(method)
+        with (
+            patch('app.models.Code.objects.filter', side_effect=lambda **_kwargs: QuerySetStub()),
+            patch('app.models.Code.objects.order_by') as order_by,
+        ):
+            order_by.return_value.first.return_value = code
+            with self.assertRaises(TimeoutException):
+                driver._wait_for_code('https://kinopub.test/user/login')
+
+        self.assertEqual(driver._used_code_ids, {43})
+        self.assertNotIn('POST', requests)
+        self.assertEqual(claim_code.call_args.args[0], 'kinopub:http-used-code:43')
+
     @override_settings(KINOPUB_BROWSER_FALLBACK_ENABLED=True)
     @patch('app.history_parser.notify_browser_fallback_once')
     @patch('app.history_parser.close_driver')

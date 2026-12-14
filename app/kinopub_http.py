@@ -728,14 +728,13 @@ class KinopubHttpDriver:
                 submitter = form.select_one('button[type="submit"], input[type="submit"]')
                 if submitter and submitter.get('name'):
                     data[submitter['name']] = submitter.get('value', '')
+                if not self._claim_code_for_submission(code_obj.id):
+                    continue
                 # The 2FA response form is a separate POST and contains its
                 # own CSRF token. KinoPub rejects the original login/password
                 # fields when they are added to this second request; a real
                 # browser submits only the fields from the visible 2FA form.
                 data['login-form[formcode]'] = code_obj.code
-                # Mark before the POST: even an empty or failed response must
-                # not cause the same one-time code to be submitted again.
-                used_ids.add(code_obj.id)
                 logger.info(
                     'KinoPub HTTP 2FA code found (id=%s, created_at=%s); submitting via %s.',
                     code_obj.id,
@@ -806,6 +805,36 @@ class KinopubHttpDriver:
         raise TimeoutException(
             'Timed out waiting for KinoPub HTTP 2FA code.' + latest_code_info
         )
+
+    def _claim_code_for_submission(self, code_id):
+        """Claim a one-time code across this driver and concurrent workers."""
+        if code_id in self._used_code_ids:
+            return False
+
+        # Remember locally before touching Redis so a cache outage still
+        # prevents this driver from submitting the same code twice.
+        self._used_code_ids.add(code_id)
+        key = f'kinopub:http-used-code:{code_id}'
+        try:
+            claimed = cache.add(
+                key,
+                'claimed',
+                timeout=max(60, settings.CODE_LIFETIME_MINUTES * 60),
+            )
+        except Exception as exc:
+            logger.warning(
+                'Could not claim KinoPub HTTP 2FA code id=%s across workers: %s',
+                code_id,
+                exc,
+            )
+            return True
+
+        if not claimed:
+            logger.info(
+                'KinoPub HTTP 2FA code id=%s was already claimed by another worker.',
+                code_id,
+            )
+        return claimed
 
     def _has_logout_marker(self):
         return bool(self._soup.select_one('a[href*="/user/logout"]'))
