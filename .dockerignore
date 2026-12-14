@@ -25,6 +25,7 @@ data/
 
 # Other
 .git/
+.env
 .DS_Store
 *.cache
 с

@@ -12,7 +12,8 @@ from dotenv import load_dotenv
 from whitenoise.storage import CompressedManifestStaticFilesStorage
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / '.env')
+if not os.getenv('ENVIRONMENT'):
+    load_dotenv(BASE_DIR / '.env')
 if os.path.isdir('/data'):
     data_dir = Path('/data')
 else:
