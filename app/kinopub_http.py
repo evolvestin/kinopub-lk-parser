@@ -253,6 +253,7 @@ class KinopubHttpDriver:
         self._last_url = self.base_url
         self._soup = BeautifulSoup('', 'html.parser')
         self.code_wait_started_at = None
+        self._used_code_ids = set()
 
     def _load_cookies(self):
         try:
@@ -689,7 +690,10 @@ class KinopubHttpDriver:
         # This remains the moment when the actual 2FA form became visible;
         # external smoke tooling uses it as the safe point to start polling.
         self.code_wait_started_at = timezone.now()
-        used_ids = set()
+        # A code accepted for one challenge is invalid for a later challenge
+        # on the same session. Keep this set on the driver, not on this method
+        # call, so a redirect back to login cannot submit that code again.
+        used_ids = self._used_code_ids
         while time.monotonic() < deadline:
             expiration = timezone.now() - timedelta(minutes=settings.CODE_LIFETIME_MINUTES)
             code_not_before = max(
@@ -729,11 +733,14 @@ class KinopubHttpDriver:
                 # fields when they are added to this second request; a real
                 # browser submits only the fields from the visible 2FA form.
                 data['login-form[formcode]'] = code_obj.code
+                # Mark before the POST: even an empty or failed response must
+                # not cause the same one-time code to be submitted again.
+                used_ids.add(code_obj.id)
                 logger.info(
                     'KinoPub HTTP 2FA code found (id=%s, created_at=%s); submitting via %s.',
                     code_obj.id,
                     code_obj.created_at.isoformat(),
-                    self.current_url,
+                    _secure_url(urljoin(self.current_url, form.get('action', '/user/login'))),
                 )
                 submit_url = _secure_url(
                     urljoin(self.current_url, form.get('action', '/user/login'))
@@ -777,7 +784,6 @@ class KinopubHttpDriver:
                 # Never submit a rejected OTP a second time. KinoPub commonly
                 # responds to an expired code by issuing a fresh one; retrying
                 # the old value only burns time and can trigger another code.
-                used_ids.add(code_obj.id)
                 error_lower = error.lower()
                 fresh_code_sent = any(
                     marker in error_lower

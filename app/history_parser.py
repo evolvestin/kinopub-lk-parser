@@ -1151,13 +1151,14 @@ def do_login(driver, login, password, cookie_path, base_url):
                 )
                 if code_obj and code_obj.id not in used_code_ids:
                     code_id, code = code_obj.id, code_obj.code
-                    logging.info('Found 2FA code %s in database. Attempting to use it.', code)
+                    logging.info('Found a 2FA code (record id=%s). Attempting to use it.', code_id)
                     try:
                         used_code_ids.add(code_id)
                         code_input = _find_first_element(driver, CODE_INPUT_SELECTORS, visible=True)
                         if code_input is None:
                             logging.warning(
-                                '2FA form disappeared before code %s could be submitted.', code
+                                '2FA form disappeared before code record %s could be submitted.',
+                                code_id,
                             )
                             try:
                                 relogin_attempts += 1
@@ -1194,13 +1195,13 @@ def do_login(driver, login, password, cookie_path, base_url):
                         )
 
                         if state == 'authenticated':
-                            logging.info('Code %s was accepted.', code)
+                            logging.info('2FA code record %s was accepted.', code_id)
                             break
                         else:
                             error_text = _login_error_text(driver)
                             logging.warning(
-                                'Code %s was not accepted%s. Waiting for a new one.',
-                                code,
+                                '2FA code record %s was not accepted%s. Waiting for a new one.',
+                                code_id,
                                 f' ({error_text})' if error_text else '',
                             )
                             if state in ('rejected', 'timeout'):
@@ -1235,7 +1236,9 @@ def do_login(driver, login, password, cookie_path, base_url):
                                 resend_requested = True
                     except Exception as e:
                         logging.warning(
-                            'Could not use code %s. It might be stale. Error: %s', code, e
+                            'Could not use 2FA code record %s. It might be stale. Error: %s',
+                            code_id,
+                            e,
                         )
                 time.sleep(2)
 
@@ -1513,11 +1516,40 @@ def get_season_durations_and_save(driver, show, season, session_type='main'):
 
 def parse_and_save_history(driver, mode, latest_db_date=None, session_type='main'):
     wait = WebDriverWait(driver, 20)
-    wait.until(
-        lambda current_driver: current_driver.find_elements(
-            By.CSS_SELECTOR, '.item-list, [data-kp-history-group]'
+    try:
+        wait.until(
+            lambda current_driver: current_driver.find_elements(
+                By.CSS_SELECTOR, '.item-list, [data-kp-history-group]'
+            )
         )
-    )
+    except TimeoutException:
+        selectors = (
+            '.item-list',
+            '[data-kp-history-group]',
+            '.kp-episode',
+            '.kp-item-row',
+            'form#login-form',
+        )
+        selector_counts = {}
+        for selector in selectors:
+            try:
+                selector_counts[selector] = len(
+                    driver.find_elements(By.CSS_SELECTOR, selector)
+                )
+            except Exception:
+                selector_counts[selector] = 'unavailable'
+        response = getattr(driver, '_last_response', None)
+        logging.error(
+            'KinoPub history page did not expose recognized containers. '
+            'Diagnostics: mode=%s, url=%r, title=%r, status=%s, body_len=%s, selectors=%s',
+            mode,
+            getattr(driver, 'current_url', None),
+            getattr(driver, 'title', ''),
+            getattr(response, 'status_code', None),
+            len(getattr(driver, 'page_source', '') or ''),
+            selector_counts,
+        )
+        raise
 
     stop_parsing = False
     latest_date_in_db = None

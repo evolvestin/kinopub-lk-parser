@@ -21,6 +21,10 @@ from selenium.webdriver.common.by import By  # noqa: E402
 
 django.setup()
 
+from app.runtime_config import load_runtime_settings  # noqa: E402
+
+load_runtime_settings()
+
 from app.kinopub_http import KinopubHttpDriver  # noqa: E402
 
 
@@ -121,7 +125,20 @@ def _assert_history_session(driver):
         raise RuntimeError('History page does not expose an authenticated logout marker')
     if len(driver.page_source) < 200:
         raise RuntimeError('History page is unexpectedly empty')
-    return driver.current_url
+    history_selectors = ('.item-list', '[data-kp-history-group]')
+    selector_counts = {
+        selector: len(driver.find_elements(By.CSS_SELECTOR, selector))
+        for selector in history_selectors
+    }
+    if not any(selector_counts.values()):
+        response = getattr(driver, '_last_response', None)
+        raise RuntimeError(
+            'Authenticated history page has no parser-recognized containers: '
+            f'url={driver.current_url!r}, title={driver.title!r}, '
+            f'status={getattr(response, "status_code", None)}, '
+            f'selectors={selector_counts}'
+        )
+    return driver.current_url, selector_counts
 
 
 def _first_phase(args):
@@ -191,13 +208,14 @@ def _first_phase(args):
                 raise code_error[0]
             if not driver._has_logout_marker():
                 raise RuntimeError('HTTP driver did not finish with an authenticated session')
-            current_url = _assert_history_session(driver)
+            current_url, selector_counts = _assert_history_session(driver)
             driver.persist_cookies()
             print(
                 json.dumps(
                     {
                         'phase': 'first',
                         'history_url': current_url,
+                        'history_selectors': selector_counts,
                         'session_file': str(session_file),
                         'codes_imported': imported_count[0] if imported_count else 0,
                     }
@@ -227,8 +245,17 @@ def _second_phase(args):
         driver.get(settings.SITE_URL)
         if not driver._has_logout_marker():
             raise RuntimeError('Persisted session was not accepted; refusing to request a new code')
-        current_url = _assert_history_session(driver)
-        print(json.dumps({'phase': 'second', 'history_url': current_url, 'session_file': str(session_file)}))
+        current_url, selector_counts = _assert_history_session(driver)
+        print(
+            json.dumps(
+                {
+                    'phase': 'second',
+                    'history_url': current_url,
+                    'history_selectors': selector_counts,
+                    'session_file': str(session_file),
+                }
+            )
+        )
     finally:
         driver.quit()
 

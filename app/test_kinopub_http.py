@@ -18,6 +18,7 @@ class KinopubHttpDriverTests(SimpleTestCase):
         driver = object.__new__(KinopubHttpDriver)
         driver._soup = BeautifulSoup(html, 'html.parser')
         driver._last_url = 'https://kino.watch/'
+        driver._used_code_ids = set()
         return driver
 
     def test_history_markup_supports_existing_selenium_selectors(self):
@@ -266,6 +267,67 @@ class KinopubHttpDriverTests(SimpleTestCase):
         )
         self.assertNotIn('login-form[login]', post_requests[1][3])
         self.assertNotIn('login-form[password]', post_requests[1][3])
+
+    @override_settings(KINOPUB_HTTP_LOGIN_TIMEOUT_SECONDS=0.01, CODE_LIFETIME_MINUTES=15)
+    @patch('app.kinopub_http.time.sleep')
+    def test_http_2fa_code_is_not_reused_for_a_later_challenge(self, _sleep):
+        driver = self._driver_for_html(
+            '<form id="login-form" method="post" action="/user/login">'
+            '<input name="login-form[formcode]">'
+            '<button type="submit">Войти</button></form>'
+        )
+        driver.base_url = 'https://kinopub.test/'
+        driver._used_code_ids = set()
+        driver._last_response = type('Response', (), {'status_code': 200})()
+        code = type(
+            'CodeStub',
+            (),
+            {
+                'id': 42,
+                'code': '123456',
+                'created_at': timezone.now(),
+                'received_at': timezone.now(),
+            },
+        )()
+        excluded_ids = []
+
+        class QuerySetStub:
+            def __init__(self):
+                self.excluded_ids = set()
+
+            def exclude(self, id__in):
+                self.excluded_ids = set(id__in)
+                excluded_ids.append(self.excluded_ids)
+                return self
+
+            def order_by(self, *_args):
+                return self
+
+            def first(self):
+                return code if not self.excluded_ids else None
+
+        def request(_url, method='GET', **_kwargs):
+            if method == 'POST':
+                driver._soup = BeautifulSoup(
+                    '<a href="/user/logout">Выйти</a>', 'html.parser'
+                )
+            return type('Response', (), {'status_code': 200})()
+
+        driver._request = request
+        with (
+            patch('app.models.Code.objects.filter', side_effect=lambda **_kwargs: QuerySetStub()),
+            patch('app.models.Code.objects.order_by') as order_by,
+        ):
+            order_by.return_value.first.return_value = code
+            driver._wait_for_code('https://kinopub.test/user/login')
+            self.assertEqual(driver._used_code_ids, {42})
+
+            with self.assertRaises(TimeoutException):
+                driver._wait_for_code('https://kinopub.test/user/login')
+
+        self.assertGreaterEqual(len(excluded_ids), 2)
+        self.assertEqual(excluded_ids[0], set())
+        self.assertTrue(all(ids == {42} for ids in excluded_ids[1:]))
 
     @override_settings(KINOPUB_BROWSER_FALLBACK_ENABLED=True)
     @patch('app.history_parser.notify_browser_fallback_once')

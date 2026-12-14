@@ -2,7 +2,7 @@ from unittest.mock import Mock, patch
 
 from bs4 import BeautifulSoup
 from django.test import SimpleTestCase, TestCase, override_settings
-from selenium.common.exceptions import StaleElementReferenceException
+from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
 
 from app import history_parser
 from app.kinopub_http import KinopubHttpDriver
@@ -105,6 +105,30 @@ class HistoryParserRecoveryTests(SimpleTestCase):
         driver.page_source = '<html><head></head><body></body></html>'
 
         self.assertTrue(history_parser.is_empty_browser_page(driver))
+
+    @patch('app.history_parser.logging.error')
+    @patch('app.history_parser.WebDriverWait')
+    def test_history_layout_timeout_logs_safe_selector_diagnostics(
+        self, wait_class, log_error
+    ):
+        wait_class.return_value.until.side_effect = TimeoutException()
+        driver = Mock()
+        driver.find_elements.return_value = []
+        driver.current_url = 'https://kinopub.example/history/index/user/episodes'
+        driver.title = 'История просмотров'
+        driver.page_source = '<html><body>history response</body></html>'
+        driver._last_response.status_code = 200
+
+        with self.assertRaises(TimeoutException):
+            history_parser.parse_and_save_history(driver, 'episodes')
+
+        log_message, *log_args = log_error.call_args.args
+        self.assertIn('recognized containers', log_message)
+        self.assertEqual(log_args[0], 'episodes')
+        self.assertEqual(log_args[3], 200)
+        self.assertEqual(log_args[5]['.item-list'], 0)
+        self.assertEqual(log_args[5]['[data-kp-history-group]'], 0)
+        self.assertEqual(log_args[5]['form#login-form'], 0)
 
     @patch('app.history_parser.logging.warning')
     def test_empty_relation_parse_does_not_clear_existing_values(self, warning):
