@@ -46,7 +46,10 @@ class EmailProcessorTests(TestCase):
         sender_class.return_value.send_message.return_value = None
         mail = self._mail()
 
-        process_emails(mail, Event())
+        with patch('app.email_processor.logging.info') as info_log:
+            process_emails(mail, Event())
+
+        self.assertNotIn('123456', repr(info_log.call_args_list))
 
         saved = Code.objects.get(source_uid='INBOX:100')
         self.assertEqual(saved.code, '123456')

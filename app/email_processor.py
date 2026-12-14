@@ -152,7 +152,7 @@ def process_emails(mail, shutdown_flag):
                     _mark_seen(mail, uid)
                     continue
 
-                logging.info('Found code %s in email (uid=%s)', code_str, uid)
+                logging.info('Found a KinoPub code email (uid=%s)', uid)
                 message_id = None
                 try:
                     message_id = TelegramSender().send_message(code(code_str))
@@ -170,7 +170,7 @@ def process_emails(mail, shutdown_flag):
                 if message_id:
                     Code.objects.filter(pk=code_obj.pk).update(telegram_message_id=message_id)
                     logging.info(
-                        'Code %s (msg_id: %d) added to the database.', code_str, message_id
+                        'KinoPub code email (msg_id: %d) added to the database.', message_id
                     )
                 else:
                     logging.warning(
