@@ -1,36 +1,37 @@
 {% extends "admin/change_list.html" %}
 {% load static %}
 
+{% block content_title %}<h1>Runtime settings</h1>{% endblock %}
+
 {% block result_list %}
-<div class="results">
-    <table id="result_list">
+<div class="results runtime-settings-results">
+    <table id="result_list" class="runtime-settings-table">
+        <colgroup><col><col><col></colgroup>
         <thead>
             <tr>
                 <th scope="col">Setting</th>
-                <th scope="col">Local (DEV)</th>
                 <th scope="col">Production (PROD)</th>
-                <th scope="col">Type</th>
-                <th scope="col">Updated</th>
+                <th scope="col">Local (DEV)</th>
             </tr>
         </thead>
         <tbody>
             {% for group in runtime_setting_groups %}
             <tr class="{% cycle 'row1' 'row2' %}">
                 <th scope="row">
-                    <a href="{{ group.edit_url }}">{{ group.key }}</a>
-                    {% if group.description %}<div class="quiet">{{ group.description }}</div>{% endif %}
+                    <a class="runtime-setting-key" href="{{ group.edit_url }}">{{ group.key }}</a>
+                    {% if group.description %}<div class="quiet runtime-setting-description">{{ group.description }}</div>{% endif %}
+                    <div class="quiet runtime-setting-type">{{ group.value_type }}{% if group.is_secret %} &middot; Secret{% endif %}</div>
                 </th>
-                <td>{% include "admin/includes/runtime_setting_value.html" with setting=group.local setting_key=group.key %}</td>
-                <td>{% include "admin/includes/runtime_setting_value.html" with setting=group.production setting_key=group.key %}</td>
-                <td>
-                    {{ group.value_type }}
-                    {% if group.is_secret %}<div class="quiet">Secret</div>{% endif %}
-                </td>
-                <td>{{ group.updated_at|date:"Y-m-d H:i" }}</td>
+                {% if group.values_match %}
+                <td class="runtime-setting-value-cell" colspan="2">{% include "admin/includes/runtime_setting_value.html" with setting=group.production setting_key=group.key %}</td>
+                {% else %}
+                <td class="runtime-setting-value-cell">{% include "admin/includes/runtime_setting_value.html" with setting=group.production setting_key=group.key %}</td>
+                <td class="runtime-setting-value-cell">{% include "admin/includes/runtime_setting_value.html" with setting=group.local setting_key=group.key %}</td>
+                {% endif %}
             </tr>
             {% empty %}
             <tr>
-                <td colspan="5">No settings match this search.</td>
+                <td colspan="3">No settings match this search.</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -42,5 +43,6 @@
 
 {% block extrahead %}
 {{ block.super }}
-<script src="{% static 'js/runtime-settings-admin.js' %}" defer></script>
+<link rel="stylesheet" href="{% static 'css/runtime-settings-admin.css' %}?v=6">
+<script src="{% static 'js/runtime-settings-admin.js' %}?v=7" defer></script>
 {% endblock extrahead %}

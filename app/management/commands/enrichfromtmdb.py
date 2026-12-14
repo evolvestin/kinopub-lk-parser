@@ -11,7 +11,12 @@ from django.utils import timezone
 
 from app.management.base import LoggableBaseCommand
 from app.models import Show, ShowCrew
-from app.services.tmdb_client import TMDBClient, create_tmdb_session, sync_show_from_tmdb
+from app.services.tmdb_client import (
+    TMDBClient,
+    create_tmdb_session,
+    safe_tmdb_error,
+    sync_show_from_tmdb,
+)
 
 _tmdb_lookup_thread = local()
 TMDB_REQUESTS_PER_SECOND = 15
@@ -202,9 +207,9 @@ class Command(LoggableBaseCommand):
                             consecutive_errors += 1
                             logging.warning(
                                 f'TMDB API request failed for show_id={show_id} '
-                                f'(tmdb_id={tmdb_id}): {e}'
+                                f'(tmdb_id={tmdb_id}): {safe_tmdb_error(e)}'
                             )
-                            if getattr(e.response, 'status_code', None) == 429:
+                            if getattr(e, 'status_code', None) == 429:
                                 time.sleep(3)
 
                             if consecutive_errors >= error_threshold:

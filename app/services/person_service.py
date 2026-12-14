@@ -9,7 +9,7 @@ from django.db import DatabaseError
 
 from app.models import Person
 from app.services.person_photo_quarantine import quarantine_tmdb_photo_conflicts
-from app.services.tmdb_client import get_tmdb_session
+from app.services.tmdb_client import SafeTMDBRequestError, get_tmdb_session, safe_tmdb_error
 from app.utils import get_original_image_url
 
 logger = logging.getLogger(__name__)
@@ -237,8 +237,13 @@ def fetch_person_photo_from_tmdb(person_instance) -> bool:
     except SoftTimeLimitExceeded:
         raise
     except requests.RequestException as e:
-        logger.warning(f'TMDB connectivity issue for {person_instance.name}: {e}')
-        raise
+        safe_error = SafeTMDBRequestError(e)
+        logger.warning(
+            'TMDB connectivity issue for %s: %s',
+            person_instance.name,
+            safe_error,
+        )
+        raise safe_error from None
     except DatabaseError:
         raise
     except Exception as e:

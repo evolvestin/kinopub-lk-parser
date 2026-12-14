@@ -131,10 +131,9 @@ class PublicSiteTests(TestCase):
         self.assertContains(page, 'Откуда берётся статистика просмотров?')
         self.assertContains(page, 'Почему просмотр не появился на карте активности?')
 
-    @override_settings(PUBLIC_OFFER_URL='https://example.org/offer')
     def test_offer_link_in_public_navigation(self):
         response = self.client.get('/guide/')
-        self.assertContains(response, 'href="https://example.org/offer"', count=3)
+        self.assertContains(response, 'href="/offer/"', count=3)
 
     def test_legal_pages_and_default_navigation(self):
         page = self.client.get('/guide/')

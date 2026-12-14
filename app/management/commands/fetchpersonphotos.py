@@ -10,6 +10,7 @@ from django.db import DatabaseError
 from app.management.base import LoggableBaseCommand
 from app.models import Person
 from app.services.person_service import fetch_person_photo_from_tmdb
+from app.services.tmdb_client import safe_tmdb_error
 
 
 class Command(LoggableBaseCommand):
@@ -108,7 +109,7 @@ class Command(LoggableBaseCommand):
                         failed_ids.append(person.id)
                         logging.warning(
                             f'TMDB request failed for {person.name} '
-                            f'({consecutive_errors}/{error_threshold}): {e}'
+                            f'({consecutive_errors}/{error_threshold}): {safe_tmdb_error(e)}'
                         )
                         if consecutive_errors >= error_threshold:
                             logging.error('Aborting: TMDB API is unreachable.')

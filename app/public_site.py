@@ -137,7 +137,7 @@ def _context(request, **extra):
     return {
         'bot_url': bot_url,
         'site_bot_url': f'{bot_url}?start=site' if bot_url else '',
-        'offer_url': settings.PUBLIC_OFFER_URL or reverse('public_offer'),
+        'offer_url': reverse('public_offer'),
         'privacy_url': reverse('public_privacy'),
         'guides': {},
         'guide_previews': articles[:9],

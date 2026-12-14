@@ -2714,11 +2714,29 @@ class TelegramBackupAdmin(admin.ModelAdmin):
     readonly_fields = ('id', 'created_at', 'updated_at')
 
 
+class RuntimeSettingVisibilityFilter(admin.SimpleListFilter):
+    title = 'value visibility'
+    parameter_name = 'is_secret'
+
+    def lookups(self, request, model_admin):
+        return (
+            ('1', 'Secret values'),
+            ('0', 'Non-secret values'),
+        )
+
+    def queryset(self, request, queryset):
+        if self.value() == '1':
+            return queryset.filter(is_secret=True)
+        if self.value() == '0':
+            return queryset.filter(is_secret=False)
+        return queryset
+
+
 @admin.register(RuntimeSetting, site=admin_site)
 class RuntimeSettingAdmin(admin.ModelAdmin):
     change_list_template = 'admin/runtime_setting_change_list.html'
     list_display = ('key', 'value_type', 'is_secret', 'updated_at')
-    list_filter = ('value_type', 'is_secret')
+    list_filter = ('value_type', RuntimeSettingVisibilityFilter)
     search_fields = ('key', 'description')
     ordering = ('key',)
     list_per_page = 200
@@ -2765,11 +2783,15 @@ class RuntimeSettingAdmin(admin.ModelAdmin):
                     'description': setting.description,
                     'value_type': setting.get_value_type_display(),
                     'is_secret': setting.is_secret,
-                    'updated_at': setting.updated_at,
                     'edit_url': edit_url,
                 }
+                values = {
+                    environment: setting.value_for_environment(environment)
+                    for environment in ('PROD', 'DEV')
+                }
+                group['values_match'] = values['PROD'] == values['DEV']
                 for label, environment in (('local', 'DEV'), ('production', 'PROD')):
-                    value = setting.value_for_environment(environment)
+                    value = values[environment]
                     group[label] = {
                         'value': '' if setting.is_secret else value,
                         'is_secret': setting.is_secret,

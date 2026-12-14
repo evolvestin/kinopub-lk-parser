@@ -32,6 +32,27 @@ TMDB_STATUS_MAPPING = {
 _tmdb_session = None
 
 
+class SafeTMDBRequestError(requests.RequestException):
+    """A TMDB error that carries status information without retaining its URL."""
+
+    def __init__(self, error: requests.RequestException):
+        self.status_code = getattr(getattr(error, 'response', None), 'status_code', None)
+        message = type(error).__name__
+        if self.status_code is not None:
+            message += f' (HTTP {self.status_code})'
+        super().__init__(message)
+
+
+def safe_tmdb_error(error: Exception) -> str:
+    """Describe a TMDB request failure without logging its credential-bearing URL."""
+    if isinstance(error, SafeTMDBRequestError):
+        return str(error)
+    status_code = getattr(getattr(error, 'response', None), 'status_code', None)
+    if status_code is not None:
+        return f'{type(error).__name__} (HTTP {status_code})'
+    return type(error).__name__
+
+
 def _has_complete_tmdb_metadata(show: Show) -> bool:
     return bool(
         show.tmdb_poster_path
@@ -101,8 +122,14 @@ class TMDBClient:
                 return None
             response.raise_for_status()
         except requests.RequestException as e:
-            logger.warning(f'TMDB get_details network issue for {media_type}/{tmdb_id}: {e}')
-            raise
+            safe_error = SafeTMDBRequestError(e)
+            logger.warning(
+                'TMDB get_details request failed for %s/%s: %s',
+                media_type,
+                tmdb_id,
+                safe_error,
+            )
+            raise safe_error from None
         return None
 
     def find_by_imdb_id(self, imdb_id: str) -> tuple[dict | None, str | None]:
@@ -126,8 +153,13 @@ class TMDBClient:
                 return None, None
             response.raise_for_status()
         except requests.RequestException as e:
-            logger.warning(f'TMDB find_by_imdb_id network issue for {imdb_id}: {e}')
-            raise
+            safe_error = SafeTMDBRequestError(e)
+            logger.warning(
+                'TMDB find_by_imdb_id request failed for %s: %s',
+                imdb_id,
+                safe_error,
+            )
+            raise safe_error from None
         return None, None
 
 

@@ -40,7 +40,6 @@ RUNTIME_SETTING_TYPES = {
     'POISKKINO_API_KEY': 'string',
     'POSTER_BASE_URL': 'string',
     'PUBLIC_ARTICLE_API_TOKEN': 'string',
-    'PUBLIC_OFFER_URL': 'string',
     'PUBLIC_SITE_URL': 'string',
     'SECRET_KEY': 'string',
     'SITE_AUX_URL': 'string',

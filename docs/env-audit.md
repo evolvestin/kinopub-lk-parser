@@ -2,8 +2,9 @@
 
 Reviewed the local and PROD `.env` variable names and compared configured
 values without copying or publishing secret values. The local `.env` has since
-been reduced to the bootstrap and deployment inputs listed below. PROD's file
-was inspected but not changed.
+been reduced to the bootstrap and deployment inputs listed below. The PROD
+`.env` was later cleaned of obsolete Chisel settings; `WEB_BIND_IP` remains as
+a Compose bind-address setting.
 
 ## Comparison findings
 
@@ -16,7 +17,9 @@ was inspected but not changed.
   backup files.
 - Environment mode, channel IDs, site URLs, host ports, PostgreSQL volume
   names, and allowed email sender differed between environments.
-- PROD-only deployment values included the Chisel auth/ports and web bind IP.
+- The initial PROD-only deployment values included Chisel auth/ports and the
+  web bind IP. The Chisel service was removed from Compose, so its three stale
+  variables were removed from PROD `.env`; `WEB_BIND_IP` remains in use.
   Local-only values included Compose profiles, a local DB backup filename, and
   the Vite development host.
 - Neither `.env` defined `DJANGO_SECRET_KEY`; both processes previously fell
@@ -46,8 +49,8 @@ from this document.
   containers, and values shared by environments. Do not put environment
   overrides here.
 - **Deployment/bootstrap:** `ENVIRONMENT`, `BACKUP_BOT_TOKEN`, the PostgreSQL
-  password, host ports/bind IP, Docker volume names, Compose
-  profiles, and external tunnel configuration. Compose and PostgreSQL need
+  password, host ports/bind IP, Docker volume names, and Compose profiles.
+  Compose and PostgreSQL need
   these before Django can read the settings table. `BOT_TOKEN` and Telegram
   API application credentials are loaded from the database into a private
   Docker volume for the services that need them.

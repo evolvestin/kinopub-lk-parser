@@ -3,7 +3,7 @@ import logging
 from django.core.management.base import BaseCommand
 
 from app.models import Show
-from app.services.tmdb_client import TMDBClient
+from app.services.tmdb_client import TMDBClient, safe_tmdb_error
 from shared.constants import SERIES_TYPES
 
 logger = logging.getLogger(__name__)
@@ -55,7 +55,10 @@ class Command(BaseCommand):
             except Exception as exc:
                 errors += 1
                 self.stderr.write(
-                    self.style.WARNING(f'ID {show.id} ({show.title}): TMDB check failed: {exc}')
+                    self.style.WARNING(
+                        f'ID {show.id} ({show.title}): TMDB check failed: '
+                        f'{safe_tmdb_error(exc)}'
+                    )
                 )
                 continue
 

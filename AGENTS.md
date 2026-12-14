@@ -10,6 +10,14 @@ Run project checks, migrations, and tests inside the Docker Compose services.
 Do not use the host `.venv` for project verification; it may not match the
 container runtime and dependencies.
 
+## Browser usage
+
+Use the ChatGPT in-app browser (`iab`) for local previews and browser-based
+verification. Do not inspect, navigate, or automate external browser profiles
+such as Chrome, Edge, or Opera unless the user explicitly asks for that in the
+current request. If authentication is required, leave the in-app browser ready
+for the user to sign in; do not automate credential entry.
+
 ## Health report metric isolation
 
 Health reports are active diagnostics: every metric check must execute a
