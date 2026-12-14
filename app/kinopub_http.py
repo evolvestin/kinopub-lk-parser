@@ -41,6 +41,7 @@ _SESSION_LOCKS: dict[str, threading.RLock] = {}
 _SESSION_LOCKS_GUARD = threading.Lock()
 _LOCAL_FALLBACK_NOTICE_UNTIL: dict[str, float] = {}
 _AUTH_LOCK_TIMEOUT_SECONDS = 360
+_AUTH_REUSE_COOLDOWN_SECONDS = 300
 _CODE_ARRIVAL_GRACE_SECONDS = 15
 
 
@@ -92,6 +93,10 @@ def _distributed_profile_lock(profile_key: str):
 
 def _is_authentication_failure(exc: Exception | str) -> bool:
     """Return True for failures where browser fallback would request another OTP."""
+    if isinstance(exc, TimeoutException):
+        # Selenium's TimeoutException formatting varies across versions and
+        # can omit the message used by the string checks below.
+        return True
     message = str(exc).lower()
     return any(
         marker in message
@@ -102,6 +107,8 @@ def _is_authentication_failure(exc: Exception | str) -> bool:
             'kinopub login',
             'login form',
             'login was rejected',
+            'recently authenticated session',
+            'suppressing another 2fa challenge',
         )
     )
 
@@ -254,6 +261,9 @@ class KinopubHttpDriver:
         self._soup = BeautifulSoup('', 'html.parser')
         self.code_wait_started_at = None
         self._used_code_ids = set()
+        self._authenticated = False
+        self._auth_successful_at = None
+        self._has_session_cookies = bool(list(self._cookie_objects()))
 
     def _load_cookies(self):
         try:
@@ -375,9 +385,17 @@ class KinopubHttpDriver:
 
     def get(self, url):
         with _profile_lock(self.profile_key):
+            request_url = urljoin(self._last_url or self.base_url, url)
+            if self._authenticated or self._has_session_cookies:
+                # KinoPub's HTTP alias can redirect a protected request to
+                # /user/login even though the same cookie works over TLS.
+                # Keep every authenticated navigation on the TLS origin.
+                request_url = _secure_url(request_url)
             referer = self._last_url if self._last_response is not None else None
+            if referer and (self._authenticated or self._has_session_cookies):
+                referer = _secure_url(referer)
             try:
-                self._request(url, referer=referer)
+                self._request(request_url, referer=referer)
             except KinopubHttpError as exc:
                 if 'empty document' not in str(exc).lower():
                     raise
@@ -391,7 +409,7 @@ class KinopubHttpDriver:
                     url,
                 )
                 time.sleep(1)
-                self._request(url, referer=self._last_url)
+                self._request(request_url, referer=self._last_url)
             if not self.page_source.strip():
                 logger.warning(
                     'KinoPub returned an empty page for %s; reloading once '
@@ -399,7 +417,9 @@ class KinopubHttpDriver:
                     url,
                 )
                 time.sleep(1)
-                self._request(url, referer=self._last_url)
+                self._request(request_url, referer=self._last_url)
+            if urlsplit(self.current_url).path.rstrip('/').lower() == '/user/login':
+                self._authenticated = False
         return None
 
     def refresh(self):
@@ -632,7 +652,13 @@ class KinopubHttpDriver:
 
     def ensure_authenticated(self):
         if self._has_logout_marker():
+            self._authenticated = True
             return True
+        if self._has_recent_auth_success():
+            raise KinopubHttpError(
+                'KinoPub rejected a recently authenticated session; '
+                'suppressing another 2FA challenge.'
+            )
         # Record the challenge before submitting credentials. KinoPub can
         # deliver the email code while the password POST is still returning;
         # recording it only after the 2FA form is parsed drops that valid code.
@@ -666,6 +692,7 @@ class KinopubHttpDriver:
             referer=self.current_url,
         )
         if self._has_logout_marker():
+            self._mark_authenticated()
             self._save_cookies()
             return True
         if not self._soup.select_one('input[name="login-form[formcode]"]'):
@@ -679,6 +706,7 @@ class KinopubHttpDriver:
         self._wait_for_code(login_url, login_challenge_started_at)
         if not self._has_logout_marker():
             raise KinopubHttpError(self._login_error() or 'KinoPub 2FA was rejected')
+        self._mark_authenticated()
         self._save_cookies()
         return True
 
@@ -838,6 +866,31 @@ class KinopubHttpDriver:
 
     def _has_logout_marker(self):
         return bool(self._soup.select_one('a[href*="/user/logout"]'))
+
+    def _auth_success_cache_key(self):
+        return f'kinopub:http-auth-success:{self.profile_key}'
+
+    def _has_recent_auth_success(self):
+        successful_at = getattr(self, '_auth_successful_at', None)
+        if successful_at is not None and time.monotonic() - successful_at < _AUTH_REUSE_COOLDOWN_SECONDS:
+            return True
+        try:
+            return cache.get(self._auth_success_cache_key()) is not None
+        except Exception as exc:
+            logger.warning('Could not check recent KinoPub authentication state: %s', exc)
+            return False
+
+    def _mark_authenticated(self):
+        self._authenticated = True
+        self._auth_successful_at = time.monotonic()
+        try:
+            cache.set(
+                self._auth_success_cache_key(),
+                'authenticated',
+                timeout=_AUTH_REUSE_COOLDOWN_SECONDS,
+            )
+        except Exception as exc:
+            logger.warning('Could not record recent KinoPub authentication state: %s', exc)
 
     def _login_error(self):
         selectors = ('#login-form .help-block', '#login-form .alert-danger', 'body .alert-danger', '[role="alert"]')

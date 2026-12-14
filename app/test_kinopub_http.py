@@ -18,8 +18,57 @@ class KinopubHttpDriverTests(SimpleTestCase):
         driver = object.__new__(KinopubHttpDriver)
         driver._soup = BeautifulSoup(html, 'html.parser')
         driver._last_url = 'https://kino.watch/'
+        driver.profile_key = 'main'
         driver._used_code_ids = set()
+        driver._authenticated = False
+        driver._auth_successful_at = None
+        driver._has_session_cookies = False
+        driver._last_response = None
         return driver
+
+    def test_authenticated_http_alias_navigation_uses_https(self):
+        driver = self._driver_for_html('<html><body>history</body></html>')
+        driver.base_url = 'http://kinopub.test/'
+        driver._authenticated = True
+        driver._last_url = 'http://kinopub.test/history'
+        driver._last_response = object()
+        requests = []
+        driver._request = lambda url, **kwargs: requests.append((url, kwargs))
+
+        driver.get('/history?page=2')
+
+        self.assertEqual(requests[0][0], 'https://kinopub.test/history?page=2')
+        self.assertEqual(requests[0][1]['referer'], 'https://kinopub.test/history')
+
+    def test_redirect_to_login_clears_authenticated_flag(self):
+        driver = self._driver_for_html('<html><body>login</body></html>')
+        driver.base_url = 'https://kinopub.test/'
+        driver._authenticated = True
+        driver._request = lambda _url, **_kwargs: setattr(
+            driver, '_last_url', 'https://kinopub.test/user/login'
+        )
+
+        driver.get('/history')
+
+        self.assertFalse(driver._authenticated)
+
+    @patch('app.kinopub_http.cache.get', return_value='authenticated')
+    def test_recent_auth_success_suppresses_another_login_challenge(self, _cache_get):
+        driver = self._driver_for_html(
+            '<form id="login-form"><input name="login-form[formcode]"></form>'
+        )
+        driver.base_url = 'https://kinopub.test/'
+        driver.login = 'login'
+        driver.password = 'password'
+        driver._last_url = 'https://kinopub.test/user/login'
+        requests = []
+        driver._request = lambda *args, **kwargs: requests.append((args, kwargs))
+
+        with self.assertRaisesRegex(KinopubHttpError, 'suppressing another 2FA challenge'):
+            driver.ensure_authenticated()
+
+        self.assertEqual(requests, [])
+        _cache_get.assert_called_once_with('kinopub:http-auth-success:main')
 
     def test_history_markup_supports_existing_selenium_selectors(self):
         driver = self._driver_for_html(
@@ -186,7 +235,10 @@ class KinopubHttpDriverTests(SimpleTestCase):
             'https://8i1n.pkr.ovh/user/login',
         )
 
-    @override_settings(KINOPUB_BROWSER_FALLBACK_ENABLED=True)
+    @override_settings(
+        KINOPUB_BROWSER_FALLBACK_ENABLED=True,
+        KINOPUB_HTTP_ENABLED=True,
+    )
     @patch('app.history_parser._initialize_browser_session')
     @patch('app.history_parser.KinopubHttpDriver')
     def test_http_2fa_timeout_does_not_start_second_browser_login(
@@ -205,7 +257,12 @@ class KinopubHttpDriverTests(SimpleTestCase):
 
     @override_settings(KINOPUB_HTTP_LOGIN_TIMEOUT_SECONDS=3, CODE_LIFETIME_MINUTES=15)
     @patch('app.kinopub_http.time.sleep')
-    def test_http_login_uses_post_redirect_url_for_password_and_code(self, _sleep):
+    @patch('app.kinopub_http.cache.get', return_value=None)
+    @patch('app.kinopub_http.cache.set')
+    @patch('app.kinopub_http.cache.add', return_value=True)
+    def test_http_login_uses_post_redirect_url_for_password_and_code(
+        self, _claim_code, _cache_set, _cache_get, _sleep
+    ):
         driver = self._driver_for_html(
             '<form id="login-form" method="post" action="/user/login">'
             '<input name="login-form[login]">'
@@ -269,8 +326,9 @@ class KinopubHttpDriverTests(SimpleTestCase):
         self.assertNotIn('login-form[password]', post_requests[1][3])
 
     @override_settings(KINOPUB_HTTP_LOGIN_TIMEOUT_SECONDS=0.01, CODE_LIFETIME_MINUTES=15)
+    @patch('app.kinopub_http.cache.add', return_value=True)
     @patch('app.kinopub_http.time.sleep')
-    def test_http_2fa_code_is_not_reused_for_a_later_challenge(self, _sleep):
+    def test_http_2fa_code_is_not_reused_for_a_later_challenge(self, _sleep, _claim_code):
         driver = self._driver_for_html(
             '<form id="login-form" method="post" action="/user/login">'
             '<input name="login-form[formcode]">'
