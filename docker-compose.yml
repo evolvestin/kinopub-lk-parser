@@ -65,6 +65,8 @@ services:
   web:
     build: .
     restart: unless-stopped
+    mem_limit: 4g
+    memswap_limit: 4g
     env_file: .env
     ports:
       # Keep Gunicorn off public interfaces. PROD sets WEB_BIND_IP to the
