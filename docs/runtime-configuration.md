@@ -28,7 +28,7 @@ Local override empty to inherit the Production value. Boolean switches such as
 
 Secrets (`is_secret=true`) include `GMAIL_EMAIL`, `GMAIL_PASSWORD`, KinoPub
 credentials, API keys/tokens, the browser gateway token, the optional TMDB
-proxy, the Django superuser password, and Django's `SECRET_KEY`. They remain
+proxy, and Django's `SECRET_KEY`. They remain
 plain text in the database by design.
 
 Non-secret settings include channel IDs and public URLs, the bot's display
@@ -47,7 +47,8 @@ Compose services:
   `.env`.
 - `BACKUP_BOT_TOKEN` is used only by `restorebackup` to read PROD backup files.
   Local development uses the PROD bot token here so the PROD bot can fetch its
-  backup manifest. It is required when the local database is empty.
+  backup manifest. It must be configured anywhere an empty database may be
+  bootstrapped automatically from `/backup`.
 - `POSTGRES_PASSWORD` is a bootstrap secret; the application cannot read it
   from the database before connecting. `POSTGRES_DB` and `POSTGRES_USER` use
   shared defaults in Compose and Django settings and can be overridden by a

@@ -10,8 +10,8 @@ a Compose bind-address setting.
 
 - The database name/user/password, Gmail credentials, main and auxiliary
   KinoPub credentials, browser gateway token, KinoPub code API token, Telegram
-  API ID/hash, TMDB and Poiskkino keys, public article API token, and Django
-  superuser password matched between the two files at review time.
+  API ID/hash, TMDB and Poiskkino keys, and public article API token matched
+  between the two files at review time.
 - `BOT_TOKEN` differed, as required: each environment uses its own bot token.
   Local backup restore uses the separate `BACKUP_BOT_TOKEN` to fetch PROD
   backup files.

@@ -16,9 +16,6 @@ RUNTIME_SETTING_TYPES = {
     'CODES_CHANNEL_ID': 'string',
     'DB_BACKUP_FILENAME': 'string',
     'DEV_CHANNEL_ID': 'string',
-    'DJANGO_SUPERUSER_EMAIL': 'string',
-    'DJANGO_SUPERUSER_PASSWORD': 'string',
-    'DJANGO_SUPERUSER_USERNAME': 'string',
     'GMAIL_EMAIL': 'string',
     'GMAIL_PASSWORD': 'string',
     'HISTORY_CHANNEL_ID': 'string',
@@ -60,7 +57,6 @@ SECRET_RUNTIME_SETTINGS = frozenset(
     {
         'BROWSER_GATEWAY_TOKEN',
         'BOT_TOKEN',
-        'DJANGO_SUPERUSER_PASSWORD',
         'GMAIL_PASSWORD',
         'GMAIL_EMAIL',
         'KINOPUB_AUX_LOGIN',

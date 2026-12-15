@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 
@@ -88,7 +89,7 @@ def _run_throttled_pg_dump(command, *, env, output_path, max_bytes_per_second):
 
 
 class BackupManager:
-    """Create PostgreSQL custom dumps and store them in Telegram."""
+    """Store PostgreSQL dumps and separate image archives in Telegram."""
 
     _instance = None
 
@@ -125,6 +126,20 @@ class BackupManager:
             max_updated_at and max_updated_at.timestamp() > last_backup_timestamp
         )
 
+    @staticmethod
+    def _latest_image_timestamp():
+        image_root = settings.PUBLIC_ARTICLE_MEDIA_ROOT
+        latest = 0.0
+        if not os.path.isdir(image_root):
+            return latest
+        for root, _directories, filenames in os.walk(image_root):
+            for filename in filenames:
+                try:
+                    latest = max(latest, os.stat(os.path.join(root, filename)).st_mtime)
+                except OSError:
+                    logging.warning('Could not stat an image backup file; backup may be stale.')
+        return latest
+
     def perform_backup(self, *, force=False):
         data_dir = settings.TELEGRAM_BACKUP_SHARED_DIR
         os.makedirs(data_dir, exist_ok=True)
@@ -138,7 +153,13 @@ class BackupManager:
                 pass
 
         max_updated_at, changed = self._database_changed_since(last_backup_timestamp)
-        if not force and not changed:
+        latest_image_timestamp = self._latest_image_timestamp()
+        images_changed = latest_image_timestamp > last_backup_timestamp
+        latest_change_timestamp = max(
+            max_updated_at.timestamp() if max_updated_at else 0.0,
+            latest_image_timestamp,
+        )
+        if not force and not (changed or images_changed):
             logging.info('Database has not changed since last backup. Skipping.')
             return None
 
@@ -173,18 +194,40 @@ class BackupManager:
                 settings.TELEGRAM_BACKUP_DUMP_MAX_MBPS,
             )
 
+            image_root = settings.PUBLIC_ARTICLE_MEDIA_ROOT
+            os.makedirs(image_root, exist_ok=True)
+            image_fd, image_archive_path = tempfile.mkstemp(suffix='.tar', dir=data_dir)
+            os.close(image_fd)
+            try:
+                with tarfile.open(image_archive_path, 'w') as archive:
+                    for root, directories, filenames in os.walk(image_root):
+                        directories.sort()
+                        filenames.sort()
+                        for filename in filenames:
+                            file_path = os.path.join(root, filename)
+                            archive.add(
+                                file_path,
+                                arcname=os.path.relpath(file_path, image_root),
+                                recursive=False,
+                            )
+                extra_artifacts = [('images', 'public-article-images.tar', image_archive_path)]
+            except BaseException:
+                os.unlink(image_archive_path)
+                raise
+
             upload_started_at = time.monotonic()
             try:
                 backup = upload_backup(
                     backup_file_path,
                     source_filename=settings.TELEGRAM_BACKUP_SOURCE_FILENAME,
+                    extra_artifacts=extra_artifacts,
                 )
             except TelegramBackupError as error:
                 raise RuntimeError(f'Telegram backup failed: {error}') from error
 
-            if max_updated_at:
+            if latest_change_timestamp:
                 with open(last_timestamp_file, 'w', encoding='utf-8', newline='\n') as timestamp_file:
-                    timestamp_file.write(str(max_updated_at.timestamp()))
+                    timestamp_file.write(str(latest_change_timestamp))
             logging.info(
                 'Telegram backup uploaded: backup=%s parts=%d bytes=%d',
                 backup.id,
@@ -199,6 +242,8 @@ class BackupManager:
         finally:
             if os.path.exists(backup_file_path):
                 os.unlink(backup_file_path)
+            if 'image_archive_path' in locals() and image_archive_path and os.path.exists(image_archive_path):
+                os.unlink(image_archive_path)
 
     def restore_from_backup(self, reference=None):
         """Download a verified dump, without invoking destructive pg_restore."""

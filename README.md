@@ -38,9 +38,12 @@ configured code lifetime and disables caching.
 ## PostgreSQL backups in Telegram
 
 PostgreSQL custom dumps are uploaded to the private channel `-1004321355963`
-using the existing KinoPub `BOT_TOKEN`. Each backup is stored as Telegram
-documents plus a portable JSON manifest; restore can use the manifest file ID
-without the local backup index.
+using the existing KinoPub `BOT_TOKEN`. Each backup sends database parts first,
+then a separate public-article image archive. The portable JSON manifest labels
+each artifact and its parts; restore can use the manifest file ID without the
+local backup index. On deployment, `app-init` restores from the file ID saved
+in the permanent admin's `/backup` command only when both Django users and
+runtime settings are absent.
 
 Production checks for database changes and creates a backup at 08:30 and
 22:00 UTC. The dump stream is capped at 8 MiB/s by default and `pg_dump` runs
@@ -69,8 +72,9 @@ docker compose exec web python manage.py backupdb
 docker compose exec web python manage.py restorebackup <manifest-file-id> --confirm
 ```
 
-Local/non-production backup runs require an explicit `--force`. Restore always
-requires `--confirm`.
+Local/non-production backup runs require an explicit `--force`. Manual restore
+requires `--confirm`; the deployment bootstrap uses a separate empty-database
+check before its automatic restore.
 
 ## Quick Start (Ubuntu)
 

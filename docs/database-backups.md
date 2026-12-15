@@ -15,10 +15,12 @@ two recovery points on days with database changes.
 ## Load control
 
 `pg_dump` reads a consistent database snapshot and writes a compressed custom
-archive. Public article images are immutable site source files tracked in Git,
-so they are restored by checking out the deployed revision rather than copied
-into each database backup. A full dump can compete with normal database work
-for reads and I/O. The revised path addresses that in three ways:
+archive. The backup uploads database chunks first, followed by a separate tar archive of
+`PUBLIC_ARTICLE_MEDIA_ROOT`. The manifest labels each artifact and lists its
+parts, size, and SHA-256 digest, so large image archives do not get mixed into
+the database dump. Restore verifies and restores each artifact separately. A
+full dump can compete with normal database work for reads and I/O. The revised
+path addresses this in three ways:
 
 - The dump stream is capped at **8 MiB/s** by default. A slower reader
   back-pressures `pg_dump` and its PostgreSQL connection, smoothing the read

@@ -1,5 +1,6 @@
 import os
 import subprocess
+import tarfile
 import tempfile
 from urllib.parse import urlparse
 
@@ -12,6 +13,7 @@ from app.models import TelegramBackup
 from app.telegram_backup import (
     TelegramBackupError,
     download_backup,
+    download_manifest_artifact,
     download_manifest_backup,
     get_backup_command_file_id,
 )
@@ -27,6 +29,10 @@ class Command(LoggableBaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--confirm', action='store_true')
         parser.add_argument(
+            '--if-empty', action='store_true',
+            help='Restore the /backup manifest only when there are no Django users and no runtime settings.',
+        )
+        parser.add_argument(
             '--manifest-file-id',
             help='Telegram file_id of the JSON manifest; local DB metadata is not required',
         )
@@ -37,7 +43,16 @@ class Command(LoggableBaseCommand):
         )
 
     def handle(self, *args, **options):
-        if not options.get('confirm', False):
+        if options.get('if_empty'):
+            from django.contrib.auth import get_user_model
+            from app.models import RuntimeSetting
+
+            if get_user_model().objects.exists() or RuntimeSetting.objects.exists():
+                self.stdout.write('Database is not empty; automatic restore skipped.')
+                return
+            if options.get('reference') or options.get('manifest_file_id'):
+                raise CommandError('--if-empty always uses the file_id saved in /backup')
+        elif not options.get('confirm', False):
             raise CommandError('Refusing restore: pass --confirm')
         if not settings.TELEGRAM_BACKUP_ENABLED and not (
             settings.BACKUP_BOT_TOKEN or settings.BOT_TOKEN
@@ -46,14 +61,20 @@ class Command(LoggableBaseCommand):
 
         manifest_file_id = options['manifest_file_id']
         reference = options['reference']
+        backup_token = settings.BACKUP_BOT_TOKEN or settings.BOT_TOKEN
         if manifest_file_id and reference:
             raise CommandError('Use either --manifest-file-id or a reference, not both')
-        if reference and not self._is_message_reference(reference):
+        if options.get('if_empty'):
+            try:
+                manifest_file_id = get_backup_command_file_id(token=backup_token)
+            except TelegramBackupError as error:
+                raise CommandError(f'Could not read /backup manifest: {error}') from error
+        elif reference and not self._is_message_reference(reference):
             manifest_file_id = reference.strip()
 
         fd, path = tempfile.mkstemp(suffix='.dump')
         os.close(fd)
-        backup_token = settings.BACKUP_BOT_TOKEN or settings.BOT_TOKEN
+        image_archive_path = None
         try:
             try:
                 if manifest_file_id:
@@ -69,6 +90,7 @@ class Command(LoggableBaseCommand):
                         )
                     else:
                         if backup.manifest_file_id:
+                            manifest_file_id = backup.manifest_file_id
                             download_manifest_backup(
                                 backup.manifest_file_id, path, token=backup_token
                             )
@@ -76,8 +98,9 @@ class Command(LoggableBaseCommand):
                             download_backup(backup, path, token=backup_token)
                         else:
                             try:
+                                manifest_file_id = get_backup_command_file_id(token=backup_token)
                                 download_manifest_backup(
-                                    get_backup_command_file_id(token=backup_token),
+                                    manifest_file_id,
                                     path,
                                     token=backup_token,
                                 )
@@ -110,6 +133,14 @@ class Command(LoggableBaseCommand):
             )
             if result.returncode:
                 raise CommandError('pg_restore failed: ' + result.stderr[-500:])
+            if manifest_file_id:
+                image_fd, image_archive_path = tempfile.mkstemp(suffix='.images.tar')
+                os.close(image_fd)
+                download_manifest_artifact(
+                    manifest_file_id, 'images', image_archive_path, token=backup_token
+                )
+                if os.path.getsize(image_archive_path):
+                    self._restore_images(image_archive_path)
             restored_settings = import_runtime_settings_snapshot(settings.ENVIRONMENT)
             export_runtime_bootstrap_files(settings.ENVIRONMENT)
             self.stdout.write(f'Restored {restored_settings} local runtime setting(s)')
@@ -117,6 +148,30 @@ class Command(LoggableBaseCommand):
         finally:
             if os.path.exists(path):
                 os.unlink(path)
+            if image_archive_path and os.path.exists(image_archive_path):
+                os.unlink(image_archive_path)
+
+    @staticmethod
+    def _restore_images(archive_path):
+        destination = os.path.realpath(settings.PUBLIC_ARTICLE_MEDIA_ROOT)
+        os.makedirs(destination, exist_ok=True)
+        with tarfile.open(archive_path, 'r:') as archive:
+            for member in archive.getmembers():
+                if not (member.isfile() or member.isdir()):
+                    raise CommandError('Image backup contains an unsupported file type')
+                target = os.path.realpath(os.path.join(destination, member.name))
+                if os.path.commonpath((destination, target)) != destination:
+                    raise CommandError('Image backup contains an unsafe path')
+                if member.isdir():
+                    os.makedirs(target, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                source = archive.extractfile(member)
+                if source is None:
+                    raise CommandError('Image backup contains an unreadable file')
+                with source, open(target, 'wb') as output:
+                    while chunk := source.read(1024 * 1024):
+                        output.write(chunk)
 
     @staticmethod
     def _is_message_reference(reference):

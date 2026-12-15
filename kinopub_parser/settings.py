@@ -269,10 +269,6 @@ HISTORY_CHANNEL_ID = os.getenv('HISTORY_CHANNEL_ID')
 DEV_CHANNEL_ID = os.getenv('DEV_CHANNEL_ID')
 LOG_CHANNEL_ID = os.getenv('LOG_CHANNEL_ID')
 TELEGRAM_WIDGETS_ENABLED = _env_bool('TELEGRAM_WIDGETS_ENABLED', False)
-DJANGO_SUPERUSER_USERNAME = os.getenv('DJANGO_SUPERUSER_USERNAME', 'admin')
-DJANGO_SUPERUSER_EMAIL = os.getenv('DJANGO_SUPERUSER_EMAIL', 'admin@example.com')
-DJANGO_SUPERUSER_PASSWORD = os.getenv('DJANGO_SUPERUSER_PASSWORD')
-
 # PostgreSQL backups use the existing KinoPub bot.  The target channel and
 # transport settings are deployment constants; only the Telegram API
 # application credentials are needed in .env for the local Bot API service.

@@ -50,9 +50,10 @@ services:
     command: >
       sh -c "
         timeout --signal=TERM --kill-after=30s 900s python manage.py migrate --noinput &&
+        python manage.py restorebackup --if-empty &&
+        timeout --signal=TERM --kill-after=30s 900s python manage.py migrate --noinput &&
         python manage.py sync_runtime_settings &&
-        python manage.py collectstatic --noinput &&
-        python manage.py createsuperuserifneeded
+        python manage.py collectstatic --noinput
       "
     depends_on:
       init:

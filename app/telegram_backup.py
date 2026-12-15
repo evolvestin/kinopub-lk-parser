@@ -26,7 +26,8 @@ from django.conf import settings
 from .models import TelegramBackup, TelegramBackupPart
 
 
-MANIFEST_FORMAT = 'kinopub-telegram-backup-v2'
+MANIFEST_FORMAT = 'kinopub-telegram-backup-v3'
+LEGACY_MANIFEST_FORMAT = 'kinopub-telegram-backup-v2'
 
 
 class TelegramBackupError(RuntimeError):
@@ -330,7 +331,12 @@ def _part_paths(path: str, workdir: str, part_size: int) -> list[tuple[int, str,
     return parts
 
 
-def upload_backup(path: str, *, source_filename: str | None = None) -> TelegramBackup:
+def upload_backup(
+    path: str,
+    *,
+    source_filename: str | None = None,
+    extra_artifacts: list[tuple[str, str, str]] | None = None,
+) -> TelegramBackup:
     source_filename = source_filename or os.path.basename(path)
     size_bytes = os.path.getsize(path)
     if size_bytes <= 0:
@@ -351,23 +357,47 @@ def upload_backup(path: str, *, source_filename: str | None = None) -> TelegramB
             prefix=f'{backup.id}-', dir=settings.TELEGRAM_BACKUP_SHARED_DIR
         )
         os.chmod(workdir, 0o755)
-        part_paths = _part_paths(path, workdir, settings.TELEGRAM_BACKUP_PART_SIZE_BYTES)
-        backup.part_count = len(part_paths)
+        artifact_inputs = [('database', source_filename, path)] + [
+            (artifact_type, filename, artifact_path)
+            for artifact_type, filename, artifact_path in (extra_artifacts or [])
+        ]
+        artifact_parts = []
+        next_part_number = 1
+        for artifact_type, artifact_filename, artifact_path in artifact_inputs:
+            if artifact_type not in {'database', 'images'}:
+                raise TelegramBackupError('Unsupported Telegram backup artifact')
+            # Keep each artifact's chunks in its own staging directory.
+            artifact_dir = os.path.join(workdir, artifact_type)
+            os.makedirs(artifact_dir, exist_ok=True)
+            split_parts = _part_paths(
+                artifact_path, artifact_dir, settings.TELEGRAM_BACKUP_PART_SIZE_BYTES
+            )
+            for artifact_part_number, part_path, part_size in split_parts:
+                artifact_parts.append(
+                    (next_part_number, artifact_type, artifact_part_number, artifact_filename,
+                     part_path, part_size)
+                )
+                next_part_number += 1
+        database_part_count = sum(1 for item in artifact_parts if item[1] == 'database')
+        backup.part_count = database_part_count
         backup.save(update_fields=('part_count', 'updated_at'))
         part_metadata = []
-        for number, part_path, part_size in part_paths:
+        for number, artifact_type, artifact_part_number, artifact_filename, part_path, part_size in artifact_parts:
             part_metadata.append(
                 (
                     number,
+                    artifact_type,
+                    artifact_part_number,
+                    artifact_filename,
                     part_path,
                     part_size,
                     sha256_file(part_path),
-                    f'{source_filename}.part-{number:04d}',
+                    f'{artifact_filename}.part-{artifact_part_number:04d}',
                 )
             )
 
         staged_documents = []
-        for _number, part_path, _part_size, _part_hash, filename in part_metadata:
+        for _number, _artifact_type, _artifact_part_number, _artifact_filename, part_path, _part_size, _part_hash, filename in part_metadata:
             document = client.send_document(part_path, filename=filename)
             staged_documents.append(document)
             staged_message_ids.append(document.message_id)
@@ -381,14 +411,26 @@ def upload_backup(path: str, *, source_filename: str | None = None) -> TelegramB
             'parts': [
                 {
                     'part_number': number,
+                    'artifact': artifact_type,
+                    'artifact_part_number': artifact_part_number,
                     'filename': filename,
                     'size_bytes': part_size,
                     'sha256': part_hash,
                     'file_id': staged_document.file_id,
                 }
-                for (number, _part_path, part_size, part_hash, filename), staged_document in zip(
+                for (number, artifact_type, artifact_part_number, _artifact_filename, _part_path, part_size, part_hash, filename), staged_document in zip(
                     part_metadata, staged_documents
                 )
+            ],
+            'artifacts': [
+                {
+                    'type': artifact_type,
+                    'source_filename': artifact_filename,
+                    'size_bytes': os.path.getsize(artifact_path),
+                    'sha256': sha256_file(artifact_path),
+                    'part_count': sum(1 for item in artifact_parts if item[1] == artifact_type),
+                }
+                for artifact_type, artifact_filename, artifact_path in artifact_inputs
             ],
         }
         manifest_path = os.path.join(workdir, f'{source_filename}.manifest.json')
@@ -410,7 +452,7 @@ def upload_backup(path: str, *, source_filename: str | None = None) -> TelegramB
                 'caption': '',
                 'part_number': number,
             }
-            for (number, _part_path, _part_size, _part_hash, filename), staged_document in zip(
+            for (number, _artifact_type, _artifact_part_number, _artifact_filename, _part_path, _part_size, _part_hash, filename), staged_document in zip(
                 part_metadata, staged_documents
             )
         ]
@@ -456,11 +498,13 @@ def upload_backup(path: str, *, source_filename: str | None = None) -> TelegramB
                 pass
         staged_message_ids = []
 
-        for number, _part_path, part_size, part_hash, filename in part_metadata:
+        for number, artifact_type, artifact_part_number, _artifact_filename, _part_path, part_size, part_hash, filename in part_metadata:
+            if artifact_type != 'database':
+                continue
             document = final_part_documents[number]
             TelegramBackupPart.objects.create(
                 backup=backup,
-                part_number=number,
+                part_number=artifact_part_number,
                 filename=filename,
                 size_bytes=part_size,
                 sha256=part_hash,
@@ -578,7 +622,10 @@ def load_manifest(path: str | os.PathLike[str]) -> dict:
     except (OSError, json.JSONDecodeError) as error:
         raise TelegramBackupError('Telegram manifest is not valid JSON') from error
 
-    if not isinstance(manifest, dict) or manifest.get('format') != MANIFEST_FORMAT:
+    if not isinstance(manifest, dict) or manifest.get('format') not in (
+        MANIFEST_FORMAT,
+        LEGACY_MANIFEST_FORMAT,
+    ):
         raise TelegramBackupError('Telegram manifest has an unsupported format')
     try:
         UUID(str(manifest['backup_id']))
@@ -599,10 +646,17 @@ def load_manifest(path: str | os.PathLike[str]) -> dict:
         raise TelegramBackupError('Telegram manifest has invalid backup metadata')
 
     parts = []
+    artifacts = {}
+    is_v3 = manifest['format'] == MANIFEST_FORMAT
+    image_parts_started = False
     for expected_number, part in enumerate(manifest['parts'], start=1):
         if not isinstance(part, dict):
             raise TelegramBackupError('Telegram manifest contains an invalid part')
         number = part.get('part_number')
+        artifact_type = part.get('artifact', 'database') if is_v3 else 'database'
+        artifact_part_number = part.get('artifact_part_number', number) if is_v3 else number
+        if artifact_type == 'images':
+            image_parts_started = True
         size = part.get('size_bytes')
         if (
             isinstance(number, bool)
@@ -610,6 +664,12 @@ def load_manifest(path: str | os.PathLike[str]) -> dict:
             or isinstance(size, bool)
             or not isinstance(size, int)
             or number != expected_number
+            or not isinstance(artifact_type, str)
+            or artifact_type not in {'database', 'images'}
+            or (artifact_type == 'database' and image_parts_started)
+            or isinstance(artifact_part_number, bool)
+            or not isinstance(artifact_part_number, int)
+            or artifact_part_number <= 0
             or size <= 0
             or not isinstance(part.get('filename'), str)
             or not part['filename']
@@ -617,31 +677,102 @@ def load_manifest(path: str | os.PathLike[str]) -> dict:
             or not re.fullmatch(r'[0-9a-f]{64}', part['sha256'])
         ):
             raise TelegramBackupError('Telegram manifest contains invalid part metadata')
-        parts.append(
-            {
-                'part_number': number,
-                'filename': part['filename'],
-                'size_bytes': size,
-                'sha256': part['sha256'],
-                'file_id': _validate_manifest_file_id(part.get('file_id')),
-            }
-        )
+        normalized_part = {
+            'part_number': artifact_part_number,
+            'global_part_number': number,
+            'filename': part['filename'],
+            'size_bytes': size,
+            'sha256': part['sha256'],
+            'file_id': _validate_manifest_file_id(part.get('file_id')),
+            'artifact': artifact_type,
+        }
+        artifacts.setdefault(artifact_type, []).append(normalized_part)
+        if artifact_type == 'database':
+            parts.append(normalized_part)
     if sum(part['size_bytes'] for part in parts) != total_size:
         raise TelegramBackupError('Telegram manifest part sizes do not match total size')
+    if not parts or [part['part_number'] for part in parts] != list(range(1, len(parts) + 1)):
+        raise TelegramBackupError('Telegram manifest database parts are incomplete')
+
+    artifact_metadata = {'database': {
+        'source_filename': manifest['source_filename'],
+        'size_bytes': total_size,
+        'sha256': manifest['sha256'],
+        'parts': parts,
+    }}
+    if is_v3:
+        declared = manifest.get('artifacts')
+        if not isinstance(declared, list) or not declared:
+            raise TelegramBackupError('Telegram manifest has invalid artifact metadata')
+        declared_by_type = {}
+        for item in declared:
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get('type'), str)
+                or item.get('type') not in {'database', 'images'}
+                or item.get('type') in declared_by_type
+                or not isinstance(item.get('source_filename'), str)
+                or not item['source_filename']
+                or isinstance(item.get('size_bytes'), bool)
+                or not isinstance(item.get('size_bytes'), int)
+                or item['size_bytes'] <= 0
+                or not isinstance(item.get('sha256'), str)
+                or not re.fullmatch(r'[0-9a-f]{64}', item['sha256'])
+                or isinstance(item.get('part_count'), bool)
+                or not isinstance(item.get('part_count'), int)
+                or item['part_count'] <= 0
+            ):
+                raise TelegramBackupError('Telegram manifest has invalid artifact metadata')
+            declared_by_type[item['type']] = item
+        if 'database' not in declared_by_type or set(declared_by_type) != set(artifacts):
+            raise TelegramBackupError('Telegram manifest artifact list does not match its parts')
+        for artifact_type, item in declared_by_type.items():
+            artifact_parts = artifacts[artifact_type]
+            if (
+                len(artifact_parts) != item['part_count']
+                or [part['part_number'] for part in artifact_parts]
+                != list(range(1, len(artifact_parts) + 1))
+            ):
+                raise TelegramBackupError('Telegram manifest artifact parts are incomplete')
+            artifact_metadata[artifact_type] = {
+                **item,
+                'parts': artifact_parts,
+            }
+        if (
+            artifact_metadata['database']['size_bytes'] != total_size
+            or artifact_metadata['database']['sha256'] != manifest['sha256']
+            or artifact_metadata['database']['source_filename'] != manifest['source_filename']
+        ):
+            raise TelegramBackupError('Telegram manifest database artifact metadata conflicts')
     return {
-        'format': MANIFEST_FORMAT,
+        'format': manifest['format'],
         'backup_id': str(manifest['backup_id']),
         'source_filename': manifest['source_filename'],
         'size_bytes': total_size,
         'sha256': manifest['sha256'],
         'parts': parts,
+        'artifacts': artifact_metadata,
     }
 
 
 def download_manifest_backup(
     manifest_file_id: str, destination: str, *, token: str | None = None
 ) -> None:
+    download_manifest_artifact(
+        manifest_file_id, 'database', destination, token=token
+    )
+
+
+def download_manifest_artifact(
+    manifest_file_id: str,
+    artifact_type: str,
+    destination: str,
+    *,
+    token: str | None = None,
+) -> None:
     manifest_file_id = _validate_manifest_file_id(manifest_file_id)
+    if artifact_type not in {'database', 'images'}:
+        raise TelegramBackupError('Unsupported Telegram backup artifact')
     client = TelegramBotApi(token=token)
     os.makedirs(settings.TELEGRAM_BACKUP_SHARED_DIR, exist_ok=True)
     tempdir = tempfile.mkdtemp(prefix='restore-manifest-', dir=settings.TELEGRAM_BACKUP_SHARED_DIR)
@@ -649,25 +780,34 @@ def download_manifest_backup(
         manifest_path = os.path.join(tempdir, 'manifest.json')
         client.download_file(manifest_file_id, manifest_path)
         manifest = load_manifest(manifest_path)
+        artifact = manifest['artifacts'].get(artifact_type)
+        if artifact is None:
+            if artifact_type == 'images':
+                return
+            raise TelegramBackupError('Telegram manifest does not contain a database artifact')
         Path(destination).parent.mkdir(parents=True, exist_ok=True)
         with open(destination, 'wb') as output:
-            for part in manifest['parts']:
-                part_path = os.path.join(tempdir, f"part-{part['part_number']:04d}")
+            for part in artifact['parts']:
+                part_path = os.path.join(
+                    tempdir, f"{artifact_type}-{part['part_number']:04d}"
+                )
                 client.download_file(part['file_id'], part_path)
                 if (
                     os.path.getsize(part_path) != part['size_bytes']
                     or sha256_file(part_path) != part['sha256']
                 ):
                     raise TelegramBackupError(
-                        f"Telegram manifest part {part['part_number']} failed integrity check"
+                        f"Telegram manifest {artifact_type} part {part['part_number']} failed integrity check"
                     )
                 with open(part_path, 'rb') as source:
                     shutil.copyfileobj(source, output, length=1024 * 1024)
         if (
-            os.path.getsize(destination) != manifest['size_bytes']
-            or sha256_file(destination) != manifest['sha256']
+            os.path.getsize(destination) != artifact['size_bytes']
+            or sha256_file(destination) != artifact['sha256']
         ):
-            raise TelegramBackupError('Telegram manifest assembled backup failed integrity check')
+            raise TelegramBackupError(
+                f'Telegram manifest {artifact_type} artifact failed integrity check'
+            )
     finally:
         shutil.rmtree(tempdir, ignore_errors=True)
 

@@ -157,7 +157,6 @@ class CustomAdminSite(admin.AdminSite):
             'healthcheck',
             'runemaillistener',
             'runparserlocal',
-            'createsuperuserifneeded',
             'restorebackup',
             'runhealthdaemon',
         ]
