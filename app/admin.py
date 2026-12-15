@@ -109,12 +109,12 @@ def _format_object_list_html(queryset, url_name, count_attr='show_count'):
 
 
 def _get_user_stats_html(queryset_filter_q):
-    """Генерирует HTML список статистики просмотров пользователей."""
+    """Генерирует ограниченный список самых активных зрителей."""
     stats = (
         ViewUser.objects.filter(queryset_filter_q)
         .distinct()
         .annotate(shows_count=Count('history__show', distinct=True, filter=queryset_filter_q))
-        .order_by('-shows_count')
+        .order_by('-shows_count', 'id')[:100]
     )
 
     if not stats:
@@ -124,6 +124,8 @@ def _get_user_stats_html(queryset_filter_q):
     for user in stats:
         user_label = user.name or user.username or str(user.telegram_id)
         html += f'<li><strong>{user_label}</strong>: {user.shows_count} shows</li>'
+    if len(stats) == 100:
+        html += '<li><em>Показаны первые 100 пользователей.</em></li>'
     html += '</ul>'
     return format_html(html)
 

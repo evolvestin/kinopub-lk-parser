@@ -87,7 +87,8 @@ services:
         if [ \"$ENVIRONMENT\" = \"DEV\" ]; then
           python manage.py runserver 0.0.0.0:8000;
         else
-          gunicorn kinopub_parser.wsgi:application --bind 0.0.0.0:8000 --workers 3 --threads 2;
+          gunicorn kinopub_parser.wsgi:application --config /app/gunicorn.conf.py \
+            --bind 0.0.0.0:8000 --workers 3 --threads 2;
         fi
       "
     healthcheck:
