@@ -1060,8 +1060,15 @@ class ViewHistoryAdmin(SeasonEpisodeDisplayMixin, admin.ModelAdmin):
         'telegram_message_id',
         'created_at',
     )
-    list_filter = ('source', 'is_checked', 'date_precision', 'view_date', 'users')
-    search_fields = ('show__title', 'show__original_title', 'telegram_message_id')
+    list_filter = ('source', 'is_checked', 'date_precision', 'view_date')
+    search_fields = (
+        'show__title',
+        'show__original_title',
+        'users__name',
+        'users__username',
+        'users__telegram_id',
+        'telegram_message_id',
+    )
     autocomplete_fields = ('show',)
     filter_horizontal = ('users',)
     readonly_fields = (
@@ -2596,7 +2603,7 @@ class WishlistItemInline(admin.TabularInline):
 @admin.register(WishlistFolder, site=admin_site)
 class WishlistFolderAdmin(admin.ModelAdmin):
     list_display = ('name', 'user', 'get_items_count', 'sort_order', 'get_is_active', 'created_at')
-    list_filter = ('user', 'is_deleted')
+    list_filter = ('is_deleted',)
     search_fields = ('name', 'user__username', 'user__name')
     autocomplete_fields = ('user',)
     inlines = [WishlistItemInline]
@@ -2649,7 +2656,8 @@ class WishlistFolderAdmin(admin.ModelAdmin):
 @admin.register(CasinoSpin, site=admin_site)
 class CasinoSpinAdmin(admin.ModelAdmin):
     list_display = ('user', 'show', 'get_is_active', 'created_at')
-    list_filter = ('user', 'created_at')
+    list_filter = ('created_at',)
+    search_fields = ('user__username', 'user__name', 'show__title', 'show__original_title')
     autocomplete_fields = ('user', 'show')
     readonly_fields = ('created_at', 'updated_at')
 
@@ -2672,8 +2680,14 @@ class WishlistItemAdmin(admin.ModelAdmin):
         'sort_order',
         'created_at',
     )
-    list_filter = ('is_active', 'include_in_stats', 'user', 'folder')
-    search_fields = ('show__title', 'show__original_title', 'user__username', 'folder__name')
+    list_filter = ('is_active', 'include_in_stats')
+    search_fields = (
+        'show__title',
+        'show__original_title',
+        'user__username',
+        'user__name',
+        'folder__name',
+    )
     autocomplete_fields = ('user', 'folder', 'show')
     readonly_fields = ('created_at', 'updated_at')
 
@@ -2684,7 +2698,7 @@ class WishlistItemAdmin(admin.ModelAdmin):
 @admin.register(MutedShowNotification, site=admin_site)
 class MutedShowNotificationAdmin(admin.ModelAdmin):
     list_display = ('user', 'show', 'is_active', 'created_at', 'updated_at')
-    list_filter = ('is_active', 'user', 'show')
+    list_filter = ('is_active',)
     search_fields = ('user__username', 'user__name', 'show__title', 'show__original_title')
     autocomplete_fields = ('user', 'show')
     readonly_fields = ('created_at', 'updated_at')
