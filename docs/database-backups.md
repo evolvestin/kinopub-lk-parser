@@ -3,21 +3,21 @@
 ## Schedule
 
 The public `/backup` endpoint signals the existing Celery backup task.
-It returns HTTP 200 with `{"duration_seconds": null}` until a backup completes
-in the current cooldown window, then returns its duration in seconds. A Redis
-hash reserves the window atomically for 86,100 seconds. Queue delivery is best
+It returns HTTP 200 with `{"duration_seconds": null}` until the first successful
+backup, then returns the last duration in seconds.
+A persistent Redis hash stores the duration and reserves the window atomically
+using a separate `next_allowed_at` timestamp for 86,100 seconds. Queue delivery is best
 effort and a failed enqueue still consumes the window. The handler never queries
-PostgreSQL. The task updates only its own live reservation without extending
-the TTL. Celery Beat no longer schedules backups.
+PostgreSQL. The task updates only the duration without extending the cooldown.
+The previous duration remains available after the cooldown expires
+and during the next backup. Existing expiring hashes are migrated on access.
+Celery Beat no longer schedules backups.
 
 `BackupManager` checks whether the database changed since the previous
 successful backup, so a signal can result in a skipped backup. The endpoint is
 public and an arbitrary visitor can consume the window.
 
-Before this change, Beat checked for a backup every hour. Recent production
-records showed backups were being created throughout the day. Moving to two
-checks per day reduces scheduled checks from 24 to 2 per day, while retaining
-two recovery points on days with database changes.
+Before the public endpoint, Beat scheduled checks at 08:30 and 22:00 UTC.
 
 ## Load control
 

@@ -447,11 +447,11 @@ def backup_database(reservation_id=None):
     # browser session, and the long lock leaves room for a low-priority dump.
     started_at = time.monotonic()
     backup = BackupManager().perform_backup()
-    if reservation_id and backup is not None:
+    if backup is not None:
         from app.backup_endpoint import record_backup_duration
 
         try:
-            record_backup_duration(reservation_id, round(time.monotonic() - started_at, 3))
+            record_backup_duration(round(time.monotonic() - started_at, 3))
         except Exception:
             logging.exception('Could not record backup duration')
 
