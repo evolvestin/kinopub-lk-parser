@@ -2,10 +2,17 @@
 
 ## Schedule
 
-Celery Beat creates backups at **08:30 and 22:00 UTC**. The application and
-Celery use UTC. `BackupManager` still checks whether the database changed since
-the previous successful backup, so a scheduled run can skip an unchanged
-database.
+The public `/backup` endpoint signals the existing Celery backup task.
+It returns HTTP 200 with `{"duration_seconds": null}` until a backup completes
+in the current cooldown window, then returns its duration in seconds. A Redis
+hash reserves the window atomically for 86,100 seconds. Queue delivery is best
+effort and a failed enqueue still consumes the window. The handler never queries
+PostgreSQL. The task updates only its own live reservation without extending
+the TTL. Celery Beat no longer schedules backups.
+
+`BackupManager` checks whether the database changed since the previous
+successful backup, so a signal can result in a skipped backup. The endpoint is
+public and an arbitrary visitor can consume the window.
 
 Before this change, Beat checked for a backup every hour. Recent production
 records showed backups were being created throughout the day. Moving to two
@@ -29,8 +36,7 @@ path addresses this in three ways:
 - The `pg_dump` client runs with `nice` level 10 and idle I/O priority, so its
   CPU and local file work yield to interactive workloads.
 - A nine-hour Redis lock prevents overlapping backup runs while leaving room
-  for a deliberately slower dump. The two scheduled times are 10.5 and 13.5
-  hours apart.
+  for a deliberately slower dump.
 
 The configured cap intentionally trades a longer dump for a smoother read and
 write rate. Actual duration depends on data changes, compression, and

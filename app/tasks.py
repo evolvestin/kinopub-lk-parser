@@ -442,10 +442,18 @@ def cleanup_old_data_task():
 
 @shared_task
 @single_instance_task(lock_name=RedisLock.BACKUP, timeout=9 * 3600)
-def backup_database():
+def backup_database(reservation_id=None):
     # pg_dump uses a consistent MVCC snapshot.  It does not need to stop a
     # browser session, and the long lock leaves room for a low-priority dump.
-    BackupManager().perform_backup()
+    started_at = time.monotonic()
+    backup = BackupManager().perform_backup()
+    if reservation_id and backup is not None:
+        from app.backup_endpoint import record_backup_duration
+
+        try:
+            record_backup_duration(reservation_id, round(time.monotonic() - started_at, 3))
+        except Exception:
+            logging.exception('Could not record backup duration')
 
 
 def _execute_admin_command_process(celery_task_id, task_run):

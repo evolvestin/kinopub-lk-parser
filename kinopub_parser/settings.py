@@ -524,14 +524,6 @@ if ENVIRONMENT == 'PROD':
                 # the noon Poiskkino refresh, which uses the same rating lock.
                 'schedule': crontab(minute=0, hour=2),
             },
-            'backup_database_morning': {
-                'task': 'app.tasks.backup_database',
-                'schedule': crontab(minute=30, hour=8),  # 08:30 UTC
-            },
-            'backup_database_evening': {
-                'task': 'app.tasks.backup_database',
-                'schedule': crontab(minute=0, hour=22),  # 22:00 UTC
-            },
             'run_new_episodes': {
                 'task': 'app.tasks.run_new_episodes_task',
                 # This task sends user notifications; keep checks in daytime.

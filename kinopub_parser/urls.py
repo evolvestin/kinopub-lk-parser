@@ -6,6 +6,7 @@ from django.views.generic.base import RedirectView
 from app import views
 from app import public_site
 from app.health_api import public_fast_health
+from app.backup_endpoint import backup_signal
 from app.admin_site import admin_site
 from app.views import vite_proxy_view
 
@@ -36,6 +37,7 @@ urlpatterns = proxy_patterns + [
     re_path(r'^articles/assets/(?P<slug>[a-z0-9-]+)/(?P<filename>[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:png|jpe?g|webp))$', public_site.article_asset),
     path('api/public/visit/', public_site.visit_event),
     path('health/', public_fast_health, name='public_fast_health'),
+    path('backup', backup_signal, name='backup_signal'),
     path('metrics/', views.metrics, name='metrics'),
     path('admin/', admin_site.urls),
     path(
