@@ -1,6 +1,6 @@
 """Helpers for matching imported people without creating avoidable aliases."""
 
-from django.db.models import Func, Value
+from django.db.models import Func, Q, Value
 from django.db.models.functions import Lower, Replace, Trim
 
 from app.models import Person
@@ -46,10 +46,9 @@ def _single_unambiguous_match(queryset):
 def find_person_for_tmdb(*, name, en_name=None, tmdb_id=None, show=None):
     """Find an existing canonical Person for a TMDB credit.
 
-    A TMDB ID is authoritative. A local record without a TMDB ID may be reused
-    only when the normalized names identify one unambiguous candidate; a show
-    already shared with that candidate is preferred and disambiguates common
-    names. Records carrying another TMDB ID are never reused.
+    A TMDB ID is authoritative. Name matching cannot establish that a
+    Kinopoisk identity belongs to a new TMDB identity, even on a shared show.
+    Only source-less local records may be reused by name.
     """
     if tmdb_id:
         person = Person.objects.filter(tmdb_id=tmdb_id).select_related('master_person').first()
@@ -60,7 +59,9 @@ def find_person_for_tmdb(*, name, en_name=None, tmdb_id=None, show=None):
             # assign the same unique ID to the parent.
             return person
 
-    candidates = _canonical_people_queryset(name, en_name).filter(tmdb_id__isnull=True)
+    candidates = _canonical_people_queryset(name, en_name).filter(
+        tmdb_id__isnull=True, kinopoisk_person_id__isnull=True
+    ).filter(Q(kp_photo_url__isnull=True) | Q(kp_photo_url=''))
     if show is not None:
         shared = candidates.filter(showcrew__show=show).distinct()
         match = _single_unambiguous_match(shared)
@@ -72,7 +73,9 @@ def find_person_for_tmdb(*, name, en_name=None, tmdb_id=None, show=None):
 
 def find_person_for_kinopub(*, name, show=None):
     """Find a canonical Person for a KinoPub-only credit when unambiguous."""
-    candidates = _canonical_people_queryset(name)
+    candidates = _canonical_people_queryset(name).filter(
+        tmdb_id__isnull=True, kinopoisk_person_id__isnull=True
+    ).filter(Q(kp_photo_url__isnull=True) | Q(kp_photo_url=''))
     if show is not None:
         shared = candidates.filter(showcrew__show=show).distinct()
         match = _single_unambiguous_match(shared)
