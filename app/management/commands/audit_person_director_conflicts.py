@@ -1,21 +1,21 @@
 import json
+from collections import defaultdict
 
 from django.core.management.base import BaseCommand
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.db.models.functions import Lower, Trim
-from django.db.models import Q
 
 from app.models import Person, ShowCrew
 from shared.constants import DIRECTOR_ROLES
 
 
 class Command(BaseCommand):
-    help = 'List same-name director credits with different KP IDs for manual verification.'
+    help = 'Export director credit conflicts for source verification as JSON Lines.'
 
     def add_arguments(self, parser):
         parser.add_argument('--name', default=None)
         parser.add_argument('--after', default='')
-        parser.add_argument('--limit', type=int, default=100)
+        parser.add_argument('--limit', type=int, default=0, help='Maximum name groups, 0 for all.')
 
     def handle(self, *args, **options):
         people = Person.objects.filter(
@@ -28,25 +28,35 @@ class Command(BaseCommand):
             names.values('normalized_name')
             .annotate(ids=Count('kinopoisk_person_id', distinct=True))
             .filter(ids__gt=1)
-            .order_by('normalized_name')[:max(0, options['limit'])]
+            .order_by('normalized_name')
+            .values_list('normalized_name', flat=True)
         )
-        for row in names.iterator():
-            persons = list(people.filter(normalized_name=row['normalized_name']).values(
-                'id', 'kinopoisk_person_id', 'kp_photo_url'
-            ))
-            ids = [person['id'] for person in persons]
-            kp_ids = {person['id']: person['kinopoisk_person_id'] for person in persons}
-            credits = ShowCrew.objects.filter(person_id__in=ids).filter(
+        if options['limit'] > 0:
+            names = names[:options['limit']]
+        names = list(names)
+        conflicts = 0
+        for offset in range(0, len(names), 500):
+            rows = people.filter(normalized_name__in=names[offset:offset + 500]).values(
+                'id', 'normalized_name', 'kinopoisk_person_id'
+            )
+            persons = {row['id']: row for row in rows}
+            credits = ShowCrew.objects.filter(person_id__in=persons).filter(
                 Q(profession__in=DIRECTOR_ROLES) | Q(en_profession__in=DIRECTOR_ROLES)
             ).values('id', 'show_id', 'person_id', 'profession', 'en_profession')
-            by_show = {}
-            for credit in credits:
-                by_show.setdefault(credit['show_id'], []).append(credit)
-            for show_id, entries in by_show.items():
-                if len({kp_ids[entry['person_id']] for entry in entries}) > 1:
-                    self.stdout.write(json.dumps({
-                        'name': row['normalized_name'],
-                        'show_id': show_id,
-                        'people': persons,
-                        'credits': entries,
-                    }, ensure_ascii=False))
+            groups = defaultdict(list)
+            for credit in credits.iterator(chunk_size=5000):
+                name = persons[credit['person_id']]['normalized_name']
+                groups[(name, credit['show_id'])].append(credit)
+            for (name, show_id), entries in groups.items():
+                ids = {persons[e['person_id']]['kinopoisk_person_id'] for e in entries}
+                if len(ids) < 2:
+                    continue
+                conflicts += 1
+                self.stdout.write(json.dumps({
+                    'name': name,
+                    'show_id': show_id,
+                    'people': [persons[pid] for pid in sorted({e['person_id'] for e in entries})],
+                    'credits': entries,
+                    'status': 'requires_source_verification',
+                }, ensure_ascii=False))
+        self.stderr.write(f'Names examined: {len(names)}; show conflicts: {conflicts}')

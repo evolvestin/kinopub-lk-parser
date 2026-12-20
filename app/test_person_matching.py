@@ -1,3 +1,9 @@
+import json
+import tempfile
+from io import StringIO
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase
 
 from app.models import Person, Show, ShowCrew
@@ -29,3 +35,42 @@ class PersonIdentityMatchingTests(TestCase):
         ShowCrew.objects.create(show=show, person=person, profession='director')
         self.assertEqual(find_person_for_kinopub(name='Local name', show=show), person)
         self.assertEqual(find_person_for_tmdb(name='Local name', tmdb_id=123, show=show), person)
+
+
+class ReviewedDirectorCreditTests(TestCase):
+    def setUp(self):
+        self.show = Show.objects.create(title='Test', type='Movie')
+        self.wrong = Person.objects.create(name='Same', kinopoisk_person_id=111)
+        self.right = Person.objects.create(name='Same', kinopoisk_person_id=222)
+        self.bad_credit = ShowCrew.objects.create(show=self.show, person=self.wrong, profession='director')
+        self.good_credit = ShowCrew.objects.create(show=self.show, person=self.right, profession='director')
+
+    def test_audit_and_reviewed_repair(self):
+        output = StringIO()
+        call_command('audit_person_director_conflicts', name='Same', stdout=output)
+        self.assertEqual(json.loads(output.getvalue())['show_id'], self.show.id)
+        record = {
+            'wrong_credit_id': self.bad_credit.id, 'correct_credit_id': self.good_credit.id,
+            'wrong_kp_id': 111, 'correct_kp_id': 222, 'source_url': 'https://example.org/credits',
+        }
+        with tempfile.NamedTemporaryFile(mode='w+', encoding='utf-8', suffix='.json') as review:
+            json.dump([record], review)
+            review.flush()
+            call_command('repair_verified_director_credits', review.name, stdout=StringIO())
+            self.assertTrue(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+            call_command('repair_verified_director_credits', review.name, apply=True, stdout=StringIO())
+        self.assertFalse(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+        self.assertTrue(ShowCrew.objects.filter(pk=self.good_credit.pk).exists())
+        self.assertTrue(Person.objects.filter(pk=self.wrong.pk).exists())
+
+    def test_repair_rejects_changed_identity(self):
+        record = {
+            'wrong_credit_id': self.bad_credit.id, 'correct_credit_id': self.good_credit.id,
+            'wrong_kp_id': 333, 'correct_kp_id': 222, 'source_url': 'https://example.org/credits',
+        }
+        with tempfile.NamedTemporaryFile(mode='w+', encoding='utf-8', suffix='.json') as review:
+            json.dump([record], review)
+            review.flush()
+            with self.assertRaises(CommandError):
+                call_command('repair_verified_director_credits', review.name, apply=True)
+        self.assertTrue(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
