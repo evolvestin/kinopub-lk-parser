@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from app.management.base import LoggableBaseCommand
 from app.models import Country, ExternalRating, Genre, Person, Show, ShowCrew, ShowPoster
+from app.services.director_credit_reconciliation import find_source_director_conflicts
 from app.services.metrics import invalidate_duplicate_photo_urls_cache
 from app.services.person_matching import _normalized_field, normalize_person_name
 from app.services.poiskkino_client import PoiskkinoClient
@@ -596,6 +597,14 @@ class Command(LoggableBaseCommand):
                 persons_to_update.values(),
                 ['en_name', 'kp_photo_url', 'kinopoisk_person_id', 'master_person'],
                 batch_size=500,
+            )
+
+        # Record source-backed candidates for review without removing credits.
+        # Use the movie responses already fetched for this batch.
+        for conflict in find_source_director_conflicts(data_map):
+            logging.warning(
+                'Director credit review required: %s, poiskkino_movie_id=%s',
+                conflict, data_map[conflict['show_id']].get('id'),
             )
 
         logging.info('Successfully synchronized %s shows.', len(shows_to_update))

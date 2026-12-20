@@ -7,6 +7,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase
 
 from app.models import Person, Show, ShowCrew
+from app.services.director_credit_reconciliation import find_source_director_conflicts
 from app.services.person_matching import find_person_for_kinopub, find_person_for_tmdb
 
 
@@ -74,3 +75,24 @@ class ReviewedDirectorCreditTests(TestCase):
             with self.assertRaises(CommandError):
                 call_command('repair_verified_director_credits', review.name, apply=True)
         self.assertTrue(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+
+    def test_source_report_requires_unambiguous_director_and_photo(self):
+        self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
+        self.wrong.save()
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        director = {
+            'id': 222, 'name': 'Same', 'profession': 'director',
+            'photo': 'https://example.org/right.jpg',
+        }
+        data = {self.show.id: {'persons': [director]}}
+        conflicts = find_source_director_conflicts(data)
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]['wrong_credit_id'], self.bad_credit.id)
+        self.assertTrue(ShowCrew.objects.filter(pk=self.bad_credit.id).exists())
+        data[self.show.id]['persons'].append({'id': 111, 'name': 'Same'})
+        self.assertEqual(find_source_director_conflicts(data), [])
+        data[self.show.id]['persons'] = [director, {'name': 'Unknown'}]
+        self.assertEqual(find_source_director_conflicts(data), [])
+        data[self.show.id]['persons'] = [dict(director, photo='https://example.org/other.jpg')]
+        self.assertEqual(find_source_director_conflicts(data), [])
