@@ -13,7 +13,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
-from django.db.models import BigIntegerField, Case, ExpressionWrapper, F, IntegerField, Q, Value, When
+from django.db.models import BigIntegerField, Case, ExpressionWrapper, F, IntegerField, Q, Sum, Value, When
 from django.http import FileResponse, Http404, HttpResponse, HttpResponsePermanentRedirect, JsonResponse
 from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, render
@@ -24,7 +24,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
-from app.models import Person, PublicArticle, PublicVisit, Show, ShowCrew, ShowDuration, UserRating, ViewHistory, ViewUser, WishlistItem
+from app.models import Person, PublicArticle, PublicVisit, Show, ShowCrew, ShowDuration, ShowMetricAggregate, ShowMetricSummaryState, UserRating, ViewHistory, ViewUser, WishlistItem
 from shared.media import build_poster_url
 from shared.constants import (
     PROFESSIONS_PLURAL_MAP_RU,
@@ -122,10 +122,20 @@ class PublicCatalogPaginator(Paginator):
 
 
 def _catalog_stats():
+    def load_counts():
+        # The public count is already cached for six hours. Use the maintained
+        # catalog summary once its initial backfill has completed.
+        if ShowMetricSummaryState.objects.filter(pk=1, ready=True).exists():
+            total = ShowMetricAggregate.objects.filter(metric_key='total_shows').aggregate(
+                total=Sum('value')
+            )['total']
+            return {'total': total or 0}
+        return {'total': Show.objects.count()}
+
     db_name = settings.DATABASES['default']['NAME']
     return cache.get_or_set(
         f'public_catalog_type_counts:{db_name}',
-        lambda: {'total': Show.objects.count()},
+        load_counts,
         21600,
     )
 

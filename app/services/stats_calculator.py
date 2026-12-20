@@ -381,8 +381,16 @@ def _get_favorites(base_qs, dur_qs):
         if professions == ACTOR_ROLES:
             dub_ru = PROFESSIONS_MAPPING_RU.get('Актёр дубляжа', [])
             dub_en = PROFESSIONS_MAPPING_EN.get('Dubbing actor', [])
-            role_cond &= ~Q(show__showcrew__profession__in=dub_ru) & ~Q(
-                show__showcrew__en_profession__in=dub_en
+            # Refer to the joined credit directly. Negating a reverse relation
+            # otherwise generates correlated EXISTS subqueries for each row.
+            filtered_qs = filtered_qs.alias(
+                credit_profession=F('show__showcrew__profession'),
+                credit_en_profession=F('show__showcrew__en_profession'),
+            )
+            role_cond = (
+                (Q(credit_profession__in=professions) | Q(credit_en_profession__in=professions))
+                & (Q(credit_profession__isnull=True) | ~Q(credit_profession__in=dub_ru))
+                & (Q(credit_en_profession__isnull=True) | ~Q(credit_en_profession__in=dub_en))
             )
 
         canonical_qs = list(

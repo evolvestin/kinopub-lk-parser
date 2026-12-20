@@ -377,6 +377,23 @@ def expire_codes_task():
         BackupManager().schedule_backup()
 
 
+def _delete_logs_in_batches(queryset, batch_size=1000):
+    """Bound the number of log rows locked by each delete."""
+    last_created = None
+    last_id = None
+    while True:
+        page = queryset
+        if last_created is not None:
+            page = page.filter(
+                Q(created_at__gt=last_created) | Q(created_at=last_created, pk__gt=last_id)
+            )
+        rows = list(page.order_by('created_at', 'pk').values_list('created_at', 'pk')[:batch_size])
+        if not rows:
+            break
+        last_created, last_id = rows[-1]
+        queryset.filter(pk__in=[pk for _, pk in rows]).delete()
+
+
 @shared_task
 @safe_execution
 def cleanup_old_data_task():
@@ -386,20 +403,21 @@ def cleanup_old_data_task():
     # 1. Очистка логов по уровням
     # INFO и DEBUG: храним 1 месяц (30 дней)
     cutoff_info = now - timedelta(days=30)
-    (
+    _delete_logs_in_batches(
         LogEntry.objects.filter(created_at__lt=cutoff_info, level__in=['INFO', 'DEBUG'])
         .exclude(message__contains='New Episodes Parser Finished')
         .exclude(message__contains='Gap scanner finished successfully up to ID')
-        .delete()
     )
 
     # WARNING: храним 2 месяца (60 дней)
     cutoff_warning = now - timedelta(days=60)
-    LogEntry.objects.filter(created_at__lt=cutoff_warning, level='WARNING').delete()
+    _delete_logs_in_batches(LogEntry.objects.filter(created_at__lt=cutoff_warning, level='WARNING'))
 
     # ERROR и CRITICAL: храним 3 месяца (90 дней)
     cutoff_error = now - timedelta(days=90)
-    LogEntry.objects.filter(created_at__lt=cutoff_error, level__in=['ERROR', 'CRITICAL']).delete()
+    _delete_logs_in_batches(
+        LogEntry.objects.filter(created_at__lt=cutoff_error, level__in=['ERROR', 'CRITICAL'])
+    )
 
     # 2. Очистка кодов
     # Коды храним 3 месяца (90 дней)

@@ -204,11 +204,11 @@ def calculate_total_countries_metric():
     show_country = Show.countries.through.objects.filter(country_id=OuterRef('pk'))
     counts = Country.objects.annotate(has_show=Exists(show_country)).aggregate(
         active=Count('id', filter=Q(has_show=True)),
-        unused=Count('id', filter=Q(has_show=False)),
+        total=Count('id'),
     )
     data = [
         {'name': 'Активные', 'value': counts['active'] or 0},
-        {'name': 'Неиспользуемые', 'value': counts['unused'] or 0},
+        {'name': 'Неиспользуемые', 'value': counts['total'] - counts['active']},
     ]
     return sorted(data, key=lambda x: x['value'], reverse=True)
 
