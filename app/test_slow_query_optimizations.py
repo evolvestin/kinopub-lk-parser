@@ -6,7 +6,8 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from app.models import (
-    LogEntry, Person, Show, ShowCrew, ShowMetricAggregate, ShowMetricSummaryState, ViewHistory,
+    LogEntry, Person, Show, ShowCrew, ShowMetricAggregate, ShowMetricSummaryDirty,
+    ShowMetricSummaryState, ViewHistory,
 )
 from app.public_site import _catalog_stats
 from app.services.stats_calculator import _get_favorites
@@ -14,6 +15,14 @@ from app.tasks import _delete_logs_in_batches
 
 
 class SlowQueryOptimizationTests(TestCase):
+    def test_numeric_imdb_change_does_not_dirty_catalog_facts(self):
+        show = Show.objects.create(title='Test', original_title='Test', imdb_rating=7.0)
+        ShowMetricSummaryDirty.objects.filter(show_id=show.pk).delete()
+        Show.objects.filter(pk=show.pk).update(imdb_rating=8.0, imdb_votes=42)
+        self.assertFalse(ShowMetricSummaryDirty.objects.filter(show_id=show.pk).exists())
+        Show.objects.filter(pk=show.pk).update(imdb_rating=None)
+        self.assertTrue(ShowMetricSummaryDirty.objects.filter(show_id=show.pk).exists())
+
     def test_public_catalog_uses_ready_summary(self):
         ShowMetricSummaryState.objects.update_or_create(pk=1, defaults={'ready': True})
         ShowMetricAggregate.objects.update_or_create(
