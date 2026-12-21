@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.test import TestCase
 
-from app.models import Show, UserStatsAggregate, ViewHistory, ViewUser, ViewUserGroup
+from app.models import Person, Show, ShowCrew, UserStatsAggregate, ViewHistory, ViewUser, ViewUserGroup
 from app.services.stats_calculator import (
     generate_user_stats,
     load_user_stats_aggregate_periods,
@@ -16,6 +16,18 @@ class UserStatsAggregateTests(TestCase):
     def setUp(self):
         cache.clear()
         self.user = ViewUser.objects.create(telegram_id=987654321, name='Stats user')
+
+    def test_director_aliases_do_not_repeat_show_ids(self):
+        show = Show.objects.create(title='Film', original_title='Film', type='Movie')
+        master = Person.objects.create(name='Director')
+        alias = Person.objects.create(name='Director alias', master_person=master)
+        ShowCrew.objects.create(show=show, person=master, profession='director')
+        ShowCrew.objects.create(show=show, person=alias, profession='Director')
+        history = ViewHistory.objects.create(show=show, view_date=date(2026, 1, 1))
+        history.users.add(self.user)
+        result = generate_user_stats(self.user, force=True)['directors']['others']
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['show_ids'], [show.id])
 
     def test_clean_aggregate_is_returned_without_running_aggregate_queries(self):
         payload = {'summary': {'total_views': 17}, 'history_movies': []}

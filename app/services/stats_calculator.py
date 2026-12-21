@@ -455,7 +455,7 @@ def _get_favorites(base_qs, dur_qs):
                 continue
 
             person_shows_data = shows_by_person.get(cid, [])
-            show_ids = [row['show_id'] for row in person_shows_data]
+            show_ids = sorted({row['show_id'] for row in person_shows_data})
             titles_set = {
                 row['show__original_title'] or row['show__title'] for row in person_shows_data
             }
