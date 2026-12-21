@@ -2,9 +2,10 @@
 
 from collections import defaultdict
 
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import F, Q
 
-from app.models import ShowCrew
+from app.models import ShowCrew, UserStatsAggregate, ViewHistory, ViewUserGroup
 from app.services.person_matching import normalize_person_name
 
 DIRECTOR_NAMES = {'режиссер', 'режиссёр', 'режиссеры', 'режиссёры', 'director', 'Directing', 'Director'}
@@ -77,3 +78,33 @@ def find_source_director_conflicts(data_map):
                     'wrong_kp_id': person.kinopoisk_person_id, 'correct_kp_id': source_id,
                 })
     return conflicts
+
+
+def mark_director_stats_dirty(show_ids):
+    """Invalidate personal and group statistics affected by changed credits."""
+    users = set(ViewHistory.objects.filter(show_id__in=show_ids).values_list(
+        'users__id', flat=True
+    )) - {None}
+    group_users = set(ViewUserGroup.objects.filter(users__id__in=users).values_list(
+        'users__id', flat=True
+    ))
+    UserStatsAggregate.objects.filter(user_id__in=users | group_users).update(
+        dirty=True, dirty_version=F('dirty_version') + 1
+    )
+
+
+@transaction.atomic
+def reconcile_source_director_conflicts(data_map):
+    """Remove stale KP-only links contradicted by the existing source response."""
+    conflicts = find_source_director_conflicts(data_map)
+    ids = [c['wrong_credit_id'] for c in conflicts]
+    # A second provider may independently support the credit. Preserve it.
+    credits = list(ShowCrew.objects.select_for_update().filter(
+        id__in=ids, person__tmdb_id__isnull=True,
+    ).values_list('id', 'show_id'))
+    if not credits:
+        return []
+    removed = {credit_id for credit_id, _ in credits}
+    ShowCrew.objects.filter(id__in=removed).delete()
+    mark_director_stats_dirty({show_id for _, show_id in credits})
+    return [c for c in conflicts if c['wrong_credit_id'] in removed]

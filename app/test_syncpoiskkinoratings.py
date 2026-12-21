@@ -437,6 +437,37 @@ class PoiskkinoPosterConflictTests(TestCase):
 
 
 class PoiskkinoPersonMatchingTests(TestCase):
+    def test_distinct_photos_without_ids_do_not_merge_namesakes(self):
+        show = Show.objects.create(title='Photo identities', type='Movie')
+        Command()._process_batch(
+            [{'id': 900097, 'persons': [
+                {'name': 'Same Name', 'photo': 'https://example.org/a.jpg', 'profession': 'director'},
+                {'name': 'Same Name', 'photo': 'https://example.org/b.jpg', 'profession': 'director'},
+            ]}],
+            {900097: show.id}, timezone.now(),
+        )
+        self.assertEqual(ShowCrew.objects.filter(show=show).values('person_id').distinct().count(), 2)
+
+    def test_missing_source_identity_does_not_claim_identified_namesake(self):
+        show = Show.objects.create(title='Anonymous credit', type='Movie')
+        identified = Person.objects.create(name='Same Name', kinopoisk_person_id=700099)
+        Command()._process_batch(
+            [{'id': 900099, 'persons': [{'name': 'Same Name', 'profession': 'director'}]}],
+            {900099: show.id}, timezone.now(),
+        )
+        credit = ShowCrew.objects.get(show=show)
+        self.assertNotEqual(credit.person_id, identified.id)
+        self.assertIsNone(credit.person.kinopoisk_person_id)
+
+    def test_ambiguous_source_less_names_are_not_reused(self):
+        show = Show.objects.create(title='Ambiguous credit', type='Movie')
+        people = [Person.objects.create(name='Same Name') for _ in range(2)]
+        Command()._process_batch(
+            [{'id': 900098, 'persons': [{'name': 'Same Name', 'profession': 'director'}]}],
+            {900098: show.id}, timezone.now(),
+        )
+        self.assertNotIn(ShowCrew.objects.get(show=show).person_id, [p.id for p in people])
+
     def test_one_kp_id_with_name_variants_creates_one_person(self):
         show = Show.objects.create(
             title='KP person matching test',

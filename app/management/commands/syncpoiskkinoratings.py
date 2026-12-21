@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from app.management.base import LoggableBaseCommand
 from app.models import Country, ExternalRating, Genre, Person, Show, ShowCrew, ShowPoster
-from app.services.director_credit_reconciliation import find_source_director_conflicts
+from app.services.director_credit_reconciliation import reconcile_source_director_conflicts
 from app.services.metrics import invalidate_duplicate_photo_urls_cache
 from app.services.person_matching import _normalized_field, normalize_person_name
 from app.services.poiskkino_client import PoiskkinoClient
@@ -277,13 +277,17 @@ class Command(LoggableBaseCommand):
             country.name: country for country in Country.objects.filter(name__in=all_country_names)
         }
         persons_by_name = {}
-        existing_by_name = Person.objects.annotate(
+        existing_by_name = Person.objects.filter(
+            master_person__isnull=True, kinopoisk_person_id__isnull=True,
+        ).filter(Q(kp_photo_url__isnull=True) | Q(kp_photo_url='')).annotate(
             normalized_name=_normalized_field('name')
         ).filter(normalized_name__in=normalized_person_names).order_by(
             F('master_person_id').asc(nulls_first=True), 'id'
         )
         for person in existing_by_name:
-            persons_by_name.setdefault(normalize_person_name(person.name), person)
+            name = normalize_person_name(person.name)
+            # Ambiguous source-less names cannot identify an existing person.
+            persons_by_name[name] = None if name in persons_by_name else person
         persons_by_kp_id = {}
         if person_ids:
             # The source ID is the primary identity.  Existing duplicate rows
@@ -353,7 +357,9 @@ class Command(LoggableBaseCommand):
                 pending_key = (
                     ('kp', source_person_id)
                     if source_person_id is not None
-                    else ('name', normalized_name)
+                    else ('photo', source_photo)
+                    if source_photo
+                    else ('name', show_id, normalized_name)
                 )
 
                 # The exact KP photo is the identity fallback for this
@@ -402,7 +408,6 @@ class Command(LoggableBaseCommand):
 
                 if source_person_id is not None:
                     persons_by_kp_id.setdefault(source_person_id, person)
-                persons_by_name.setdefault(normalized_name, person)
                 resolved_persons[(show_id, person_index)] = person
 
         if pending_roots:
@@ -412,7 +417,6 @@ class Command(LoggableBaseCommand):
         for person in pending_people.values():
             if person.kinopoisk_person_id is not None:
                 persons_by_kp_id.setdefault(person.kinopoisk_person_id, person)
-            persons_by_name.setdefault(normalize_person_name(person.name), person)
 
         shows_to_update = []
         shows_with_source_status = []
@@ -599,11 +603,10 @@ class Command(LoggableBaseCommand):
                 batch_size=500,
             )
 
-        # Record source-backed candidates for review without removing credits.
-        # Use the movie responses already fetched for this batch.
-        for conflict in find_source_director_conflicts(data_map):
+        # Reconcile KP-only conflicts using the movie responses already fetched.
+        for conflict in reconcile_source_director_conflicts(data_map):
             logging.warning(
-                'Director credit review required: %s, poiskkino_movie_id=%s',
+                'Reconciled director credit: %s, poiskkino_movie_id=%s',
                 conflict, data_map[conflict['show_id']].get('id'),
             )
 
