@@ -36,8 +36,11 @@ def find_source_director_conflicts(data_map):
         directors = defaultdict(set)
         for p in persons:
             if p.get('profession') in DIRECTOR_NAMES or p.get('enProfession') in DIRECTOR_NAMES:
-                if p.get('name') and p.get('photo'):
-                    directors[normalize_person_name(p['name'])].add((_source_id(p['id']), p['photo']))
+                if p.get('photo'):
+                    for name in (p.get('name'), p.get('enName')):
+                        normalized = normalize_person_name(name)
+                        if normalized:
+                            directors[normalized].add((_source_id(p['id']), p['photo']))
         evidence[show_id] = (all_ids, directors)
 
     if not evidence:
@@ -45,33 +48,32 @@ def find_source_director_conflicts(data_map):
 
     roles = Q(profession__in=DIRECTOR_NAMES) | Q(en_profession__in=DIRECTOR_NAMES)
     credits = ShowCrew.objects.filter(show_id__in=evidence).filter(roles).select_related('person')
-    by_show_name = defaultdict(list)
+    by_show = defaultdict(list)
     for credit in credits:
-        by_show_name[(credit.show_id, normalize_person_name(credit.person.name))].append(credit)
+        by_show[credit.show_id].append(credit)
 
     conflicts = []
-    for (show_id, name), entries in by_show_name.items():
+    for show_id, entries in by_show.items():
         all_ids, source_directors = evidence[show_id]
-        matches = source_directors.get(name, set())
-        if len(matches) != 1:
-            continue
-        source_id, photo = next(iter(matches))
-        if not any(
-            e.person.kinopoisk_person_id == source_id and e.person.kp_photo_url == photo
+        confirmed = {
+            (e.person.kinopoisk_person_id, e.person.kp_photo_url): e
             for e in entries
-        ):
-            continue
+            if e.person.kinopoisk_person_id and e.person.kp_photo_url
+        }
         for entry in entries:
             person = entry.person
-            if (
-                person.kinopoisk_person_id and person.kinopoisk_person_id not in all_ids
-                and person.kp_photo_url and person.kp_photo_url != photo
-                and not person.master_person_id
-            ):
-                correct = next(
-                    e for e in entries
-                    if e.person.kinopoisk_person_id == source_id and e.person.kp_photo_url == photo
-                )
+            if (not person.kinopoisk_person_id or person.kinopoisk_person_id in all_ids
+                    or not person.kp_photo_url or person.master_person_id):
+                continue
+            names = {normalize_person_name(n) for n in (person.name, person.en_name)} - {''}
+            if any(len(source_directors.get(n, ())) > 1 for n in names):
+                continue
+            matches = {next(iter(source_directors[n])) for n in names if len(source_directors.get(n, ())) == 1}
+            if len(matches) != 1:
+                continue
+            source_id, photo = next(iter(matches))
+            correct = confirmed.get((source_id, photo))
+            if correct and person.kp_photo_url != photo:
                 conflicts.append({
                     'show_id': show_id, 'wrong_credit_id': entry.id,
                     'correct_credit_id': correct.id,

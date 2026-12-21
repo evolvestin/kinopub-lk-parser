@@ -126,3 +126,30 @@ class ReviewedDirectorCreditTests(TestCase):
         }]}}
         self.assertEqual(reconcile_source_director_conflicts(data), [])
         self.assertTrue(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+
+    def test_reconciliation_recognizes_shared_english_name_across_spellings(self):
+        self.wrong.name = 'Смит'
+        self.wrong.en_name = 'John Smith'
+        self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
+        self.wrong.save()
+        self.right.name = 'Джон Смит'
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        data = {self.show.id: {'persons': [{
+            'id': 222, 'name': 'Джон Смит', 'enName': 'John Smith',
+            'profession': 'director', 'photo': 'https://example.org/right.jpg',
+        }]}}
+        self.assertEqual(len(reconcile_source_director_conflicts(data)), 1)
+        self.assertFalse(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+
+    def test_reconciliation_preserves_ambiguous_english_name(self):
+        self.wrong.en_name = 'John Smith'
+        self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
+        self.wrong.save()
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        data = {self.show.id: {'persons': [
+            {'id': 222, 'enName': 'John Smith', 'profession': 'director', 'photo': 'https://example.org/right.jpg'},
+            {'id': 333, 'enName': 'John Smith', 'profession': 'director', 'photo': 'https://example.org/third.jpg'},
+        ]}}
+        self.assertEqual(reconcile_source_director_conflicts(data), [])
