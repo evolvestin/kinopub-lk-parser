@@ -34,10 +34,19 @@ class Command(BaseCommand):
         if options['limit'] > 0:
             names = names[:options['limit']]
         names = list(names)
+        selected_names = set(names)
+        people_by_name = defaultdict(list)
+        # Scan the indexed identity rows once. Filtering on LOWER(TRIM(name))
+        # for every page otherwise rescans the entire person table repeatedly.
+        for person in people.values('id', 'normalized_name', 'kinopoisk_person_id').iterator(
+            chunk_size=10000
+        ):
+            if person['normalized_name'] in selected_names:
+                people_by_name[person['normalized_name']].append(person)
         conflicts = 0
         for offset in range(0, len(names), 500):
-            rows = people.filter(normalized_name__in=names[offset:offset + 500]).values(
-                'id', 'normalized_name', 'kinopoisk_person_id'
+            rows = (
+                person for name in names[offset:offset + 500] for person in people_by_name[name]
             )
             persons = {row['id']: row for row in rows}
             credits = ShowCrew.objects.filter(person_id__in=persons).filter(
