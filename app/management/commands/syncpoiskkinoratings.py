@@ -303,10 +303,23 @@ class Command(LoggableBaseCommand):
         # the first canonical row for each photo so a new source ID cannot
         # create another root Person for the same person.
         persons_by_photo = {}
-        existing_by_photo = Person.objects.filter(
+        existing_by_photo = list(Person.objects.filter(
             master_person__isnull=True, kp_photo_url__in=person_photos
-        ).order_by('id')
+        ).order_by('id'))
+        # An old group can already contain conflicting TMDB identities.
+        # Do not attach another source identity to an unresolved group.
+        photo_tmdb_ids = {}
+        root_photos = {person.id: person.kp_photo_url for person in existing_by_photo}
         for person in existing_by_photo:
+            if person.tmdb_id is not None:
+                photo_tmdb_ids.setdefault(person.kp_photo_url, set()).add(person.tmdb_id)
+        for root_id, tmdb_id in Person.objects.filter(
+            master_person_id__in=root_photos, tmdb_id__isnull=False
+        ).values_list('master_person_id', 'tmdb_id'):
+            photo_tmdb_ids.setdefault(root_photos[root_id], set()).add(tmdb_id)
+        for person in existing_by_photo:
+            if len(photo_tmdb_ids.get(person.kp_photo_url, ())) > 1:
+                continue
             persons_by_photo.setdefault(person.kp_photo_url, person)
 
         new_genres = [Genre(name=name) for name in all_genre_names if name not in existing_genres]

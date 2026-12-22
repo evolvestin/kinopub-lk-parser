@@ -437,6 +437,22 @@ class PoiskkinoPosterConflictTests(TestCase):
 
 
 class PoiskkinoPersonMatchingTests(TestCase):
+    def test_photo_does_not_extend_a_conflicted_identity_group(self):
+        photo = 'https://example.org/conflicted.jpg'
+        root = Person.objects.create(
+            name='Same Name', kinopoisk_person_id=700097, tmdb_id=800097, kp_photo_url=photo
+        )
+        Person.objects.create(name='Same Name', master_person=root, tmdb_id=800098)
+        show = Show.objects.create(title='Conflicted identity', type='Movie')
+        Command()._process_batch(
+            [{'id': 900095, 'persons': [
+                {'id': 700098, 'name': 'Same Name', 'photo': photo, 'profession': 'director'}
+            ]}], {900095: show.id}, timezone.now(),
+        )
+        person = Person.objects.get(kinopoisk_person_id=700098)
+        self.assertIsNone(person.master_person_id)
+        self.assertNotEqual(person.id, root.id)
+
     def test_missing_kp_identity_does_not_claim_tmdb_namesake(self):
         show = Show.objects.create(title='Anonymous KP credit', type='Movie')
         tmdb_person = Person.objects.create(name='Same Name', tmdb_id=700099)
