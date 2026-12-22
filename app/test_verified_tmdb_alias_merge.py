@@ -58,3 +58,17 @@ class VerifiedTmdbAliasMergeTests(TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["alias_id"], second.id)
         self.assertEqual(rows[0]["reference_person_id"], first.id)
+
+    def test_reparent_does_not_update_unrelated_canonical_credits(self):
+        from app.models import Show, ShowCrew
+
+        show = Show.objects.create(title="Trigger regression", type="Movie")
+        old_root = Person.objects.create(name="Old root")
+        new_root = Person.objects.create(name="New root")
+        alias = Person.objects.create(name="Alias", master_person=old_root)
+        unrelated = Person.objects.create(name="Unrelated")
+        credit = ShowCrew.objects.create(show=show, person=unrelated, profession="director")
+        ShowCrew.objects.filter(id=credit.id).update(canonical_person_id=alias.id)
+        Person.objects.filter(id=alias.id).update(master_person=new_root)
+        credit.refresh_from_db()
+        self.assertEqual(credit.canonical_person_id, alias.id)
