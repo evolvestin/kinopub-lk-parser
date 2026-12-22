@@ -68,6 +68,9 @@ def find_person_for_tmdb(*, name, en_name=None, tmdb_id=None, show=None):
         if match:
             return match
 
+    if tmdb_id:
+        # A new external identity cannot be established by a global name match.
+        return None
     return _single_unambiguous_match(candidates)
 
 

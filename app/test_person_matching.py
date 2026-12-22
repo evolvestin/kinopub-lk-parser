@@ -40,6 +40,12 @@ class PersonIdentityMatchingTests(TestCase):
         self.assertEqual(find_person_for_kinopub(name='Local name', show=show), person)
         self.assertEqual(find_person_for_tmdb(name='Local name', tmdb_id=123, show=show), person)
 
+    def test_new_tmdb_id_does_not_claim_global_source_less_name(self):
+        Person.objects.create(name='Local name')
+        self.assertIsNone(find_person_for_tmdb(name='Local name', tmdb_id=123))
+        show = Show.objects.create(title='Other', type='Movie')
+        self.assertIsNone(find_person_for_tmdb(name='Local name', tmdb_id=123, show=show))
+
 
 class ReviewedDirectorCreditTests(TestCase):
     def setUp(self):
