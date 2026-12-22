@@ -28,3 +28,18 @@ class VerifiedTmdbAliasMergeTests(TestCase):
                                        kp_photo_url="https://example.org/conflict.jpg")
         self.assertIsNone(first.master_person_id)
         self.assertIsNone(second.master_person_id)
+
+    def test_identity_audit_reports_conflicting_ids_only(self):
+        import json
+        from io import StringIO
+        from django.core.management import call_command
+
+        root = Person.objects.create(name="Root", tmdb_id=501)
+        conflict = Person.objects.create(name="Conflict", tmdb_id=502, master_person=root)
+        Person.objects.create(name="Alias", master_person=root)
+        output = StringIO()
+        call_command("audit_person_identity_links", stdout=output)
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["alias_id"], conflict.id)
+        self.assertEqual(rows[0]["master_tmdb_id"], 501)
