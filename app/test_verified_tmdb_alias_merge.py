@@ -84,3 +84,34 @@ class VerifiedTmdbAliasMergeTests(TestCase):
         Person.objects.filter(id=old_root.id).update(master_person=new_root)
         credit.refresh_from_db()
         self.assertEqual(credit.canonical_person_id, new_root.id)
+
+    def test_staff_merge_rejects_unverified_identity(self):
+        from app.services.verified_person_merge import merge_person_aliases
+
+        root = Person.objects.create(name="Same Name", kinopoisk_person_id=101)
+        alias = Person.objects.create(name="Same Name", kinopoisk_person_id=102)
+        with self.assertRaises(ValueError):
+            merge_person_aliases(root.id, [alias.id])
+        alias.refresh_from_db()
+        self.assertIsNone(alias.master_person_id)
+
+    def test_staff_merge_accepts_shared_kp_id_and_reparents_children(self):
+        from app.services.verified_person_merge import merge_person_aliases
+
+        root = Person.objects.create(name="Root", kinopoisk_person_id=201)
+        alias = Person.objects.create(name="Alias", kinopoisk_person_id=201)
+        child = Person.objects.create(name="Child", master_person=alias)
+        count, master = merge_person_aliases(root.id, [alias.id])
+        alias.refresh_from_db()
+        child.refresh_from_db()
+        self.assertEqual((count, master.id), (1, root.id))
+        self.assertEqual(alias.master_person_id, root.id)
+        self.assertEqual(child.master_person_id, root.id)
+
+    def test_staff_merge_rejects_conflicting_tmdb_ids(self):
+        from app.services.verified_person_merge import merge_person_aliases
+
+        root = Person.objects.create(name="Root", kinopoisk_person_id=301, tmdb_id=301)
+        alias = Person.objects.create(name="Alias", kinopoisk_person_id=301, tmdb_id=302)
+        with self.assertRaises(ValueError):
+            merge_person_aliases(root.id, [alias.id])

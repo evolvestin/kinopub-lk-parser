@@ -3538,22 +3538,12 @@ def merge_persons_api(request):
         if not master_id or not alias_ids:
             return JsonResponse({'error': 'Master ID and Aliases are required'}, status=400)
 
-        with transaction.atomic():
-            master = Person.objects.get(id=master_id)
+        from app.services.verified_person_merge import merge_person_aliases
 
-            if master.master_person:
-                master.master_person = None
-                master.save(update_fields=['master_person'])
-
-            aliases = Person.objects.filter(id__in=alias_ids).exclude(id=master_id)
-            count = aliases.update(master_person=master)
-
-            for aid in alias_ids:
-                cache.delete(f'user_stats:person:{aid}')
-            cache.delete(f'user_stats:person:{master_id}')
-
-        invalidate_duplicate_photo_urls_cache()
+        count, master = merge_person_aliases(master_id, alias_ids)
         return JsonResponse({'status': 'ok', 'merged_count': count, 'master_name': master.name})
+    except ValueError as e:
+        return JsonResponse({'error': str(e)}, status=400)
     except Person.DoesNotExist:
         return JsonResponse({'error': 'Master person not found'}, status=404)
     except Exception as e:

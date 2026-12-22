@@ -1810,18 +1810,14 @@ class PersonAdmin(BaseNameAdmin):
         if master.master_person_id:
             master = master.master_person
 
-        count = 0
-        for p in persons:
-            if p.id != master.id:
-                p.master_person = master
-                p.save(update_fields=['master_person'])
-                count += 1
+        from app.services.verified_person_merge import merge_person_aliases
 
-        if count:
-            invalidate_duplicate_photo_urls_cache()
-
+        try:
+            count, master = merge_person_aliases(master.id, [p.id for p in persons])
+        except ValueError as exc:
+            self.message_user(request, str(exc), level='WARNING')
+            return
         self.message_user(request, f'Успешно объединено {count} записей в мастера "{master.name}".')
-
     @admin.display(description='Алиасы (дубликаты)')
     def get_aliases(self, obj):
         aliases = obj.aliases.exclude(id=obj.id).all()
