@@ -1,12 +1,41 @@
 import json
-from collections import defaultdict
 
-from django.core.management.base import BaseCommand
-from django.db.models import Count, Q
-from django.db.models.functions import Lower, Trim
+from django.core.management.base import BaseCommand, CommandError
+from django.db import OperationalError, connection, transaction
 
-from app.models import Person, ShowCrew
 from shared.constants import DIRECTOR_ROLES
+
+
+QUERY = """
+WITH names AS MATERIALIZED (
+    SELECT lower(btrim(name)) AS n
+    FROM app_person
+    WHERE master_person_id IS NULL AND kinopoisk_person_id IS NOT NULL
+      AND lower(btrim(name)) > %s
+      AND (%s = '' OR lower(btrim(name)) = %s)
+    GROUP BY lower(btrim(name))
+    HAVING count(DISTINCT kinopoisk_person_id) > 1
+    ORDER BY n
+    LIMIT %s
+), people AS MATERIALIZED (
+    SELECT p.id, p.kinopoisk_person_id, names.n
+    FROM app_person p
+    JOIN names ON names.n = lower(btrim(p.name))
+    WHERE p.master_person_id IS NULL AND p.kinopoisk_person_id IS NOT NULL
+)
+SELECT c.show_id, p.n,
+       jsonb_agg(DISTINCT jsonb_build_object(
+           'id', p.id, 'normalized_name', p.n,
+           'kinopoisk_person_id', p.kinopoisk_person_id)),
+       jsonb_agg(DISTINCT jsonb_build_object(
+           'id', c.id, 'show_id', c.show_id, 'person_id', c.person_id,
+           'profession', c.profession, 'en_profession', c.en_profession))
+FROM people p JOIN app_showcrew c ON c.person_id = p.id
+WHERE c.profession = ANY(%s) OR c.en_profession = ANY(%s)
+GROUP BY c.show_id, p.n
+HAVING count(DISTINCT p.kinopoisk_person_id) > 1
+ORDER BY p.n, c.show_id
+"""
 
 
 class Command(BaseCommand):
@@ -16,56 +45,37 @@ class Command(BaseCommand):
         parser.add_argument('--name', default=None)
         parser.add_argument('--after', default='')
         parser.add_argument('--limit', type=int, default=0, help='Maximum name groups, 0 for all.')
+        parser.add_argument('--timeout', type=int, default=120, help='Database timeout in seconds.')
 
     def handle(self, *args, **options):
-        people = Person.objects.filter(
-            master_person__isnull=True, kinopoisk_person_id__isnull=False
-        ).annotate(normalized_name=Lower(Trim('name')))
-        names = people.filter(normalized_name__gt=options['after'])
-        if options['name']:
-            names = names.filter(normalized_name=options['name'].strip().lower())
-        names = (
-            names.values('normalized_name')
-            .annotate(ids=Count('kinopoisk_person_id', distinct=True))
-            .filter(ids__gt=1)
-            .order_by('normalized_name')
-            .values_list('normalized_name', flat=True)
-        )
-        if options['limit'] > 0:
-            names = names[:options['limit']]
-        names = list(names)
-        selected_names = set(names)
-        people_by_name = defaultdict(list)
-        # Scan the indexed identity rows once. Filtering on LOWER(TRIM(name))
-        # for every page otherwise rescans the entire person table repeatedly.
-        for person in people.values('id', 'normalized_name', 'kinopoisk_person_id').iterator(
-            chunk_size=10000
-        ):
-            if person['normalized_name'] in selected_names:
-                people_by_name[person['normalized_name']].append(person)
-        conflicts = 0
-        for offset in range(0, len(names), 500):
-            rows = (
-                person for name in names[offset:offset + 500] for person in people_by_name[name]
-            )
-            persons = {row['id']: row for row in rows}
-            credits = ShowCrew.objects.filter(person_id__in=persons).filter(
-                Q(profession__in=DIRECTOR_ROLES) | Q(en_profession__in=DIRECTOR_ROLES)
-            ).values('id', 'show_id', 'person_id', 'profession', 'en_profession')
-            groups = defaultdict(list)
-            for credit in credits.iterator(chunk_size=5000):
-                name = persons[credit['person_id']]['normalized_name']
-                groups[(name, credit['show_id'])].append(credit)
-            for (name, show_id), entries in groups.items():
-                ids = {persons[e['person_id']]['kinopoisk_person_id'] for e in entries}
-                if len(ids) < 2:
-                    continue
-                conflicts += 1
-                self.stdout.write(json.dumps({
-                    'name': name,
-                    'show_id': show_id,
-                    'people': [persons[pid] for pid in sorted({e['person_id'] for e in entries})],
-                    'credits': entries,
-                    'status': 'requires_source_verification',
-                }, ensure_ascii=False))
-        self.stderr.write(f'Names examined: {len(names)}; show conflicts: {conflicts}')
+        if options['limit'] < 0 or options['timeout'] < 1:
+            raise CommandError('Limit must be nonnegative and timeout must be positive.')
+        name = (options['name'] or '').strip().lower()
+        count = 0
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT set_config('jit', 'off', true)")
+                    cursor.execute("SELECT set_config('statement_timeout', %s, true)",
+                                   [f"{options['timeout']}s"])
+                    cursor.execute(QUERY, [
+                        options['after'], name, name, options['limit'] or None,
+                        DIRECTOR_ROLES, DIRECTOR_ROLES,
+                    ])
+                    while rows := cursor.fetchmany(1000):
+                        for show_id, normalized_name, people, credits in rows:
+                            if isinstance(people, str):
+                                people = json.loads(people)
+                            if isinstance(credits, str):
+                                credits = json.loads(credits)
+                            self.stdout.write(json.dumps({
+                                'name': normalized_name,
+                                'show_id': show_id,
+                                'people': sorted(people, key=lambda p: p['id']),
+                                'credits': sorted(credits, key=lambda c: c['id']),
+                                'status': 'requires_source_verification',
+                            }, ensure_ascii=False))
+                            count += 1
+        except OperationalError as exc:
+            raise CommandError(f'Director audit query failed: {exc}') from exc
+        self.stderr.write(f'Show conflicts: {count}')
