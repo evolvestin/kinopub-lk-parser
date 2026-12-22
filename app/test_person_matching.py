@@ -38,7 +38,8 @@ class PersonIdentityMatchingTests(TestCase):
         person = Person.objects.create(name='Local name')
         ShowCrew.objects.create(show=show, person=person, profession='director')
         self.assertEqual(find_person_for_kinopub(name='Local name', show=show), person)
-        self.assertEqual(find_person_for_tmdb(name='Local name', tmdb_id=123, show=show), person)
+        self.assertIsNone(find_person_for_tmdb(name='Local name', tmdb_id=123, show=show))
+        self.assertEqual(find_person_for_tmdb(name='Local name', show=show), person)
 
     def test_new_tmdb_id_does_not_claim_global_source_less_name(self):
         Person.objects.create(name='Local name')

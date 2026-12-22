@@ -58,6 +58,8 @@ def find_person_for_tmdb(*, name, en_name=None, tmdb_id=None, show=None):
             # merged alias still owns it, and the caller would then try to
             # assign the same unique ID to the parent.
             return person
+        # A shared title and name cannot establish a new TMDB identity.
+        return None
 
     candidates = _canonical_people_queryset(name, en_name).filter(
         tmdb_id__isnull=True, kinopoisk_person_id__isnull=True
@@ -68,9 +70,6 @@ def find_person_for_tmdb(*, name, en_name=None, tmdb_id=None, show=None):
         if match:
             return match
 
-    if tmdb_id:
-        # A new external identity cannot be established by a global name match.
-        return None
     return _single_unambiguous_match(candidates)
 
 
