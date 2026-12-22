@@ -6,6 +6,17 @@ from app.utils import normalize_country_name
 
 
 class ImportTmdbResultsTests(TestCase):
+    def test_credit_import_does_not_claim_kp_person_by_shared_title(self):
+        show = self._show()
+        kp = Person.objects.create(name='Alex Person', en_name='Alex Person', kinopoisk_person_id=123)
+        ShowCrew.objects.create(show=show, person=kp, profession='Actor')
+        Command._apply_credits([self._record(show)], batch_size=100, now=None)
+        kp.refresh_from_db()
+        self.assertIsNone(kp.tmdb_id)
+        tmdb = Person.objects.get(tmdb_id=555)
+        self.assertNotEqual(kp.id, tmdb.id)
+        self.assertIsNone(tmdb.master_person_id)
+
     def _show(self, **fields):
         return Show.objects.create(
             imdb_id='tt1234567',
