@@ -32,7 +32,11 @@ def find_source_director_conflicts(data_map):
             not isinstance(p, dict) or not _source_id(p.get('id')) for p in persons
         ):
             continue
-        all_ids = {_source_id(p['id']) for p in persons}
+        director_ids = {
+            _source_id(p['id']) for p in persons
+            if (p.get('profession') in DIRECTOR_NAMES or p.get('enProfession') in DIRECTOR_NAMES
+                or not (p.get('profession') or p.get('enProfession')))
+        }
         directors = defaultdict(set)
         for p in persons:
             if p.get('profession') in DIRECTOR_NAMES or p.get('enProfession') in DIRECTOR_NAMES:
@@ -41,7 +45,7 @@ def find_source_director_conflicts(data_map):
                         normalized = normalize_person_name(name)
                         if normalized:
                             directors[normalized].add((_source_id(p['id']), p['photo']))
-        evidence[show_id] = (all_ids, directors)
+        evidence[show_id] = (director_ids, directors)
 
     if not evidence:
         return []
@@ -54,7 +58,7 @@ def find_source_director_conflicts(data_map):
 
     conflicts = []
     for show_id, entries in by_show.items():
-        all_ids, source_directors = evidence[show_id]
+        director_ids, source_directors = evidence[show_id]
         confirmed = {
             (e.person.kinopoisk_person_id, e.person.kp_photo_url): e
             for e in entries
@@ -62,7 +66,7 @@ def find_source_director_conflicts(data_map):
         }
         for entry in entries:
             person = entry.person
-            if (not person.kinopoisk_person_id or person.kinopoisk_person_id in all_ids
+            if (not person.kinopoisk_person_id or person.kinopoisk_person_id in director_ids
                     or not person.kp_photo_url or person.master_person_id):
                 continue
             names = {normalize_person_name(n) for n in (person.name, person.en_name)} - {''}

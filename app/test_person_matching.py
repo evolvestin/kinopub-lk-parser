@@ -167,6 +167,24 @@ class ReviewedDirectorCreditTests(TestCase):
         self.assertEqual(reconcile_source_director_conflicts(data), [])
         self.assertTrue(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
 
+    def test_reconciliation_checks_the_director_role_when_person_is_also_an_actor(self):
+        self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
+        self.wrong.save()
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        director = {
+            'id': 222, 'name': 'Same', 'profession': 'director',
+            'photo': 'https://example.org/right.jpg',
+        }
+        actor = {
+            'id': 333, 'name': 'Same', 'profession': 'actor',
+            'photo': 'https://example.org/wrong.jpg',
+        }
+        data = {self.show.id: {'persons': [director, actor]}}
+        self.assertEqual(len(find_source_director_conflicts(data)), 1)
+        data[self.show.id]['persons'].append(dict(actor, profession='director'))
+        self.assertEqual(find_source_director_conflicts(data), [])
+
     def test_reconciliation_recognizes_shared_english_name_across_spellings(self):
         self.wrong.name = 'Смит'
         self.wrong.en_name = 'John Smith'
