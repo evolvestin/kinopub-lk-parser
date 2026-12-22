@@ -3,6 +3,7 @@ from django.db import connection, transaction
 
 from app.models import Person
 from app.services.metrics import invalidate_duplicate_photo_urls_cache
+from app.services.verified_person_merge import usable_kp_photo
 
 
 class Command(BaseCommand):
@@ -134,7 +135,7 @@ class Command(BaseCommand):
                     continue
                 same_kp_id = bool(alias.kinopoisk_person_id and
                                   alias.kinopoisk_person_id == master.kinopoisk_person_id)
-                same_kp_photo = bool(alias.kp_photo_url and
+                same_kp_photo = bool(usable_kp_photo(alias.kp_photo_url) and
                                      alias.kp_photo_url == master.kp_photo_url)
                 if not (same_kp_id or same_kp_photo):
                     continue

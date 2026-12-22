@@ -32,6 +32,19 @@ class VerifiedTmdbAliasMergeTests(TestCase):
         self.assertEqual(count, 0)
         self.assertIsNone(alias.master_person_id)
 
+    def test_placeholder_photo_cannot_authorize_a_merge(self):
+        from app.services.verified_person_merge import usable_kp_photo
+
+        photo = "https://example.org/iphone360_0.jpeg"
+        master = Person.objects.create(name="Same Name", tmdb_id=123, kp_photo_url=photo)
+        alias = Person.objects.create(name="Same Name", kp_photo_url=photo)
+        self.assertFalse(usable_kp_photo("  "))
+        self.assertEqual(Command()._apply_candidates([
+            {"master_id": master.pk, "alias_id": alias.pk}
+        ]), 0)
+        alias.refresh_from_db()
+        self.assertIsNone(alias.master_person_id)
+
     def test_shared_kinopoisk_id_can_be_merged(self):
         master = Person.objects.create(name="Same Name", tmdb_id=123, kinopoisk_person_id=456)
         alias = Person.objects.create(name="Same Name", kinopoisk_person_id=456)

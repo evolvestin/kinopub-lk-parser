@@ -8,7 +8,7 @@ from app.services.metrics import invalidate_duplicate_photo_urls_cache
 
 
 def usable_kp_photo(value):
-    return bool(value and not any(marker in value.lower() for marker in (
+    return bool(value and value.strip() and not any(marker in value.lower() for marker in (
         "iphone360_0.jpeg", "no-poster", "no-photo", "avatar_empty"
     )))
 

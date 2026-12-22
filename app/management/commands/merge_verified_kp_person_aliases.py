@@ -3,6 +3,7 @@ from django.db import connection, transaction
 
 from app.models import Person
 from app.services.metrics import invalidate_duplicate_photo_urls_cache
+from app.services.verified_person_merge import usable_kp_photo
 
 
 class Command(BaseCommand):
@@ -32,6 +33,7 @@ class Command(BaseCommand):
         if not options['apply'] or not candidates:
             return
 
+        merged = 0
         with transaction.atomic():
             for candidate in candidates:
                 master_id, alias_id = candidate['master_id'], candidate['alias_id']
@@ -43,7 +45,9 @@ class Command(BaseCommand):
                 master, alias = people.get(master_id), people.get(alias_id)
                 if not master or not alias:
                     raise CommandError(f'Candidate changed: {master_id} <- {alias_id}')
-                if master.tmdb_id or alias.tmdb_id or master.kp_photo_url != alias.kp_photo_url:
+                if (master.tmdb_id or alias.tmdb_id
+                        or not usable_kp_photo(master.kp_photo_url)
+                        or master.kp_photo_url != alias.kp_photo_url):
                     raise CommandError(f'Identity evidence changed: {master_id} <- {alias_id}')
                 alias.master_person_id = master_id
                 alias.save(update_fields=['master_person'])
@@ -56,8 +60,9 @@ class Command(BaseCommand):
                         """,
                         [master_id, alias_id],
                     )
+                merged += 1
         invalidate_duplicate_photo_urls_cache()
-        self.stdout.write(self.style.SUCCESS(f'Merged {len(candidates)} verified KP aliases.'))
+        self.stdout.write(self.style.SUCCESS(f'Merged {merged} verified KP aliases.'))
 
     def _find_candidates(self, min_common_shows):
         sql = """
