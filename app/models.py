@@ -122,6 +122,11 @@ class Person(BaseModel):
         if not usable_kp_photo(self.kp_photo_url):
             return
 
+        # Moving a root with aliases requires the verified merge service to
+        # reparent the entire group. Never create nested aliases on save.
+        if self.pk and Person.objects.filter(master_person_id=self.pk).exists():
+            return
+
         def clean(s):
             if not s:
                 return ''
@@ -143,9 +148,14 @@ class Person(BaseModel):
             # Conflicting TMDB identities require review even when a KP photo matches.
             if self.tmdb_id and candidate.tmdb_id and self.tmdb_id != candidate.tmdb_id:
                 continue
-            if self.tmdb_id and Person.objects.filter(
-                master_person_id=candidate.id, tmdb_id__isnull=False
-            ).exclude(tmdb_id=self.tmdb_id).exists():
+            group_tmdb_ids = set(
+                Person.objects.filter(master_person_id=candidate.id, tmdb_id__isnull=False)
+                .values_list('tmdb_id', flat=True)
+            )
+            group_tmdb_ids.update(
+                value for value in (self.tmdb_id, candidate.tmdb_id) if value is not None
+            )
+            if len(group_tmdb_ids) > 1:
                 continue
             cand_name = clean(candidate.name)
 

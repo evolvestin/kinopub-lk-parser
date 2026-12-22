@@ -15,6 +15,25 @@ from app.services.person_matching import find_person_for_kinopub, find_person_fo
 
 
 class PersonIdentityMatchingTests(TestCase):
+    def test_root_with_aliases_is_not_automatically_reparented(self):
+        photo = 'https://example.org/person.jpg'
+        candidate = Person.objects.create(name='Same', kp_photo_url=photo)
+        root = Person.objects.create(name='Other')
+        Person.objects.create(name='Alias', master_person=root, tmdb_id=101)
+        root.name = 'Same'
+        root.kp_photo_url = photo
+        root.save()
+        root.refresh_from_db()
+        self.assertIsNone(root.master_person_id)
+        self.assertNotEqual(root.pk, candidate.pk)
+
+    def test_candidate_group_with_conflicting_tmdb_ids_is_not_reused(self):
+        photo = 'https://example.org/person.jpg'
+        candidate = Person.objects.create(name='Same', kp_photo_url=photo, tmdb_id=101)
+        Person.objects.create(name='Alias', master_person=candidate, tmdb_id=102)
+        person = Person.objects.create(name='Same', kp_photo_url=photo)
+        self.assertIsNone(person.master_person_id)
+
     def test_placeholder_photo_never_links_people(self):
         photo = 'https://example.org/iphone360_0.jpeg'
         Person.objects.create(name='Same Name', en_name='Same Name', kp_photo_url=photo)
