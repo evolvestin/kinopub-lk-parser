@@ -5,7 +5,7 @@ from collections import defaultdict
 from django.db import transaction
 from django.db.models import F, Q
 
-from app.models import ShowCrew, UserStatsAggregate, ViewHistory, ViewUserGroup
+from app.models import Person, ShowCrew, UserStatsAggregate, ViewHistory, ViewUserGroup
 from app.services.person_matching import normalize_person_name
 
 DIRECTOR_NAMES = {'режиссер', 'режиссёр', 'режиссеры', 'режиссёры', 'director', 'Directing', 'Director'}
@@ -105,9 +105,14 @@ def reconcile_source_director_conflicts(data_map):
     conflicts = find_source_director_conflicts(data_map)
     ids = [c['wrong_credit_id'] for c in conflicts]
     # A second provider may independently support the credit. Preserve it.
+    # Aliases can carry independent provider identities. Keep the credit until
+    # the entire person group has been reviewed.
+    roots_with_aliases = Person.objects.filter(
+        master_person_id__in=ShowCrew.objects.filter(id__in=ids).values('person_id')
+    ).values('master_person_id')
     credits = list(ShowCrew.objects.select_for_update().filter(
         id__in=ids, person__tmdb_id__isnull=True,
-    ).values_list('id', 'show_id'))
+    ).exclude(person_id__in=roots_with_aliases).values_list('id', 'show_id'))
     if not credits:
         return []
     removed = {credit_id for credit_id, _ in credits}
