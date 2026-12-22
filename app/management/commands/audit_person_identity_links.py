@@ -1,7 +1,6 @@
 import json
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import F
 
 from app.models import Person
 
@@ -14,29 +13,46 @@ class Command(BaseCommand):
         parser.add_argument("--limit", type=int, default=0)
 
     def handle(self, *args, **options):
-        if options["after_id"] < 0 or options["limit"] < 0:
+        after = options["after_id"]
+        limit = options["limit"]
+        if after < 0 or limit < 0:
             raise CommandError("after-id and limit must be nonnegative")
-        links = (
-            Person.objects.filter(
-                id__gt=options["after_id"],
-                tmdb_id__isnull=False,
-                master_person__master_person__isnull=True,
-                master_person__tmdb_id__isnull=False,
+
+        emitted = 0
+        while True:
+            # Fetch narrow pages without a self-join over the entire Person table.
+            aliases = list(
+                Person.objects.filter(
+                    id__gt=after, tmdb_id__isnull=False, master_person_id__isnull=False
+                )
+                .order_by("id")
+                .values_list("id", "name", "tmdb_id", "master_person_id")[:1000]
             )
-            .exclude(tmdb_id=F("master_person__tmdb_id"))
-            .select_related("master_person")
-            .order_by("id")
-        )
-        if options["limit"]:
-            links = links[:options["limit"]]
-        for alias in links.iterator(chunk_size=500):
-            master = alias.master_person
-            self.stdout.write(json.dumps({
-                "alias_id": alias.id,
-                "alias_name": alias.name,
-                "alias_tmdb_id": alias.tmdb_id,
-                "master_id": master.id,
-                "master_name": master.name,
-                "master_tmdb_id": master.tmdb_id,
-                "master_kinopoisk_id": master.kinopoisk_person_id,
-            }, ensure_ascii=False))
+            if not aliases:
+                break
+            after = aliases[-1][0]
+            masters = {
+                pid: (name, tmdb, kp, parent)
+                for pid, name, tmdb, kp, parent in Person.objects.filter(
+                    id__in={row[3] for row in aliases}
+                ).values_list("id", "name", "tmdb_id", "kinopoisk_person_id", "master_person_id")
+            }
+            for pid, name, tmdb, master_id in aliases:
+                master = masters.get(master_id)
+                if not master:
+                    continue
+                master_name, master_tmdb, master_kp, parent = master
+                if parent is not None or master_tmdb is None or master_tmdb == tmdb:
+                    continue
+                self.stdout.write(json.dumps({
+                    "alias_id": pid,
+                    "alias_name": name,
+                    "alias_tmdb_id": tmdb,
+                    "master_id": master_id,
+                    "master_name": master_name,
+                    "master_tmdb_id": master_tmdb,
+                    "master_kinopoisk_id": master_kp,
+                }, ensure_ascii=False))
+                emitted += 1
+                if limit and emitted >= limit:
+                    return
