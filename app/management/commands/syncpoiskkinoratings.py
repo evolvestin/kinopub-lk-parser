@@ -278,7 +278,7 @@ class Command(LoggableBaseCommand):
         }
         persons_by_name = {}
         existing_by_name = Person.objects.filter(
-            master_person__isnull=True, kinopoisk_person_id__isnull=True,
+            master_person__isnull=True, kinopoisk_person_id__isnull=True, tmdb_id__isnull=True,
         ).filter(Q(kp_photo_url__isnull=True) | Q(kp_photo_url='')).annotate(
             normalized_name=_normalized_field('name')
         ).filter(normalized_name__in=normalized_person_names).order_by(

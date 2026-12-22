@@ -437,6 +437,17 @@ class PoiskkinoPosterConflictTests(TestCase):
 
 
 class PoiskkinoPersonMatchingTests(TestCase):
+    def test_missing_kp_identity_does_not_claim_tmdb_namesake(self):
+        show = Show.objects.create(title='Anonymous KP credit', type='Movie')
+        tmdb_person = Person.objects.create(name='Same Name', tmdb_id=700099)
+        Command()._process_batch(
+            [{'id': 900096, 'persons': [{'name': 'Same Name', 'profession': 'director'}]}],
+            {900096: show.id}, timezone.now(),
+        )
+        credit = ShowCrew.objects.get(show=show)
+        self.assertNotEqual(credit.person_id, tmdb_person.id)
+        self.assertIsNone(credit.person.tmdb_id)
+
     def test_distinct_photos_without_ids_do_not_merge_namesakes(self):
         show = Show.objects.create(title='Photo identities', type='Movie')
         Command()._process_batch(
