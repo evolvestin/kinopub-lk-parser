@@ -48,6 +48,13 @@ class VerifiedTmdbAliasMergeTests(TestCase):
         self.assertIsNone(first.master_person_id)
         self.assertIsNone(second.master_person_id)
 
+    def test_same_photo_does_not_merge_into_group_with_conflicting_tmdb_id(self):
+        photo = "https://example.org/group-conflict.jpg"
+        root = Person.objects.create(name="Same Name", kp_photo_url=photo)
+        Person.objects.create(name="Same Name", tmdb_id=801, master_person=root)
+        candidate = Person.objects.create(name="Same Name", kp_photo_url=photo, tmdb_id=802)
+        self.assertIsNone(candidate.master_person_id)
+
     def test_identity_audit_reports_conflicting_ids_only(self):
         import json
         from io import StringIO
