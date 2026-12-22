@@ -179,6 +179,12 @@ class Person(BaseModel):
         verbose_name_plural = 'Persons'
         indexes = [
             models.Index(
+                fields=['id'],
+                include=['name', 'tmdb_id', 'master_person'],
+                condition=Q(tmdb_id__isnull=False) & Q(master_person__isnull=False),
+                name='idx_person_alias_tmdb_audit',
+            ),
+            models.Index(
                 fields=['-updated_at', '-id'],
                 name='idx_person_admin_order',
             ),

@@ -43,3 +43,18 @@ class VerifiedTmdbAliasMergeTests(TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["alias_id"], conflict.id)
         self.assertEqual(rows[0]["master_tmdb_id"], 501)
+
+    def test_identity_audit_reports_conflicting_siblings_without_root_tmdb(self):
+        import json
+        from io import StringIO
+        from django.core.management import call_command
+
+        root = Person.objects.create(name="Root", kinopoisk_person_id=601)
+        first = Person.objects.create(name="First", tmdb_id=601, master_person=root)
+        second = Person.objects.create(name="Second", tmdb_id=602, master_person=root)
+        output = StringIO()
+        call_command("audit_person_identity_links", stdout=output)
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["alias_id"], second.id)
+        self.assertEqual(rows[0]["reference_person_id"], first.id)
