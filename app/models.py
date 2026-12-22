@@ -117,7 +117,9 @@ class Person(BaseModel):
         return get_proxied_image_url(target.tmdb_photo_url or target.kp_photo_url)
 
     def auto_resolve_kp_duplicate(self):
-        if not self.kp_photo_url:
+        from app.services.verified_person_merge import usable_kp_photo
+
+        if not usable_kp_photo(self.kp_photo_url):
             return
 
         def clean(s):

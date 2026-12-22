@@ -15,6 +15,12 @@ from app.services.person_matching import find_person_for_kinopub, find_person_fo
 
 
 class PersonIdentityMatchingTests(TestCase):
+    def test_placeholder_photo_never_links_people(self):
+        photo = 'https://example.org/iphone360_0.jpeg'
+        Person.objects.create(name='Same Name', en_name='Same Name', kp_photo_url=photo)
+        second = Person.objects.create(name='Same Name', en_name='Same Name', kp_photo_url=photo)
+        self.assertIsNone(second.master_person_id)
+
     def test_new_tmdb_id_does_not_claim_kp_person_by_name_or_show(self):
         show = Show.objects.create(title='Test', type='Movie')
         actor = Person.objects.create(name='Philip Martin', kinopoisk_person_id=2466958)
