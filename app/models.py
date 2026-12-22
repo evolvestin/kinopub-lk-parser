@@ -138,6 +138,9 @@ class Person(BaseModel):
         ).exclude(id=self.id)
 
         for candidate in candidates:
+            # Conflicting TMDB identities require review even when a KP photo matches.
+            if self.tmdb_id and candidate.tmdb_id and self.tmdb_id != candidate.tmdb_id:
+                continue
             cand_name = clean(candidate.name)
 
             if cand_name == cleaned_name:

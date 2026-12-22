@@ -20,3 +20,11 @@ class VerifiedTmdbAliasMergeTests(TestCase):
         alias.refresh_from_db()
         self.assertEqual(count, 1)
         self.assertEqual(alias.master_person_id, master.pk)
+
+    def test_same_kp_photo_cannot_auto_merge_conflicting_tmdb_ids(self):
+        first = Person.objects.create(name="Same Name", tmdb_id=101,
+                                      kp_photo_url="https://example.org/conflict.jpg")
+        second = Person.objects.create(name="Same Name", tmdb_id=202,
+                                       kp_photo_url="https://example.org/conflict.jpg")
+        self.assertIsNone(first.master_person_id)
+        self.assertIsNone(second.master_person_id)
