@@ -40,11 +40,10 @@ def find_source_director_conflicts(data_map):
         directors = defaultdict(set)
         for p in persons:
             if p.get('profession') in DIRECTOR_NAMES or p.get('enProfession') in DIRECTOR_NAMES:
-                if p.get('photo'):
-                    for name in (p.get('name'), p.get('enName')):
-                        normalized = normalize_person_name(name)
-                        if normalized:
-                            directors[normalized].add((_source_id(p['id']), p['photo']))
+                for name in (p.get('name'), p.get('enName')):
+                    normalized = normalize_person_name(name)
+                    if normalized:
+                        directors[normalized].add((_source_id(p['id']), p.get('photo') or None))
         evidence[show_id] = (director_ids, directors)
 
     if not evidence:
@@ -59,11 +58,11 @@ def find_source_director_conflicts(data_map):
     conflicts = []
     for show_id, entries in by_show.items():
         director_ids, source_directors = evidence[show_id]
-        confirmed = {
-            (e.person.kinopoisk_person_id, e.person.kp_photo_url): e
-            for e in entries
-            if e.person.kinopoisk_person_id and e.person.kp_photo_url
-        }
+        confirmed = defaultdict(dict)
+        for e in entries:
+            p = e.person
+            if p.kinopoisk_person_id and not p.master_person_id:
+                confirmed[p.kinopoisk_person_id][p.id] = e
         for entry in entries:
             person = entry.person
             if (not person.kinopoisk_person_id or person.kinopoisk_person_id in director_ids
@@ -76,8 +75,16 @@ def find_source_director_conflicts(data_map):
             if len(matches) != 1:
                 continue
             source_id, photo = next(iter(matches))
-            correct = confirmed.get((source_id, photo))
-            if correct and person.kp_photo_url != photo:
+            candidates = list(confirmed.get(source_id, {}).values())
+            if len(candidates) != 1:
+                continue
+            correct = candidates[0]
+            correct_photo = correct.person.kp_photo_url
+            # A source ID remains authoritative when the source omits its photo.
+            # A supplied photo must still agree with the local record.
+            if photo and correct_photo != photo:
+                continue
+            if correct_photo and person.kp_photo_url != correct_photo and correct.person_id != person.id:
                 conflicts.append({
                     'show_id': show_id, 'wrong_credit_id': entry.id,
                     'correct_credit_id': correct.id,
