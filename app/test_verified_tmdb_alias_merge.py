@@ -72,3 +72,15 @@ class VerifiedTmdbAliasMergeTests(TestCase):
         Person.objects.filter(id=alias.id).update(master_person=new_root)
         credit.refresh_from_db()
         self.assertEqual(credit.canonical_person_id, alias.id)
+
+    def test_reparent_updates_direct_descendant_credits(self):
+        from app.models import Show, ShowCrew
+
+        show = Show.objects.create(title="Descendant regression", type="Movie")
+        old_root = Person.objects.create(name="Old root")
+        new_root = Person.objects.create(name="New root")
+        child = Person.objects.create(name="Child", master_person=old_root)
+        credit = ShowCrew.objects.create(show=show, person=child, profession="director")
+        Person.objects.filter(id=old_root.id).update(master_person=new_root)
+        credit.refresh_from_db()
+        self.assertEqual(credit.canonical_person_id, new_root.id)
