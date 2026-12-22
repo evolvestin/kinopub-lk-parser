@@ -12,9 +12,17 @@ from app.services.director_credit_reconciliation import (
     reconcile_source_director_conflicts,
 )
 from app.services.person_matching import find_person_for_kinopub, find_person_for_tmdb
+from app.services.reviewed_credit_exclusions import is_excluded_tmdb_credit
 
 
 class PersonIdentityMatchingTests(TestCase):
+    def test_reviewed_credit_exclusion_is_scoped_to_source_credit(self):
+        self.assertTrue(is_excluded_tmdb_credit('movie', 896125, 3302848, 'cast'))
+        self.assertFalse(is_excluded_tmdb_credit('movie', 896125, 134076, 'cast'))
+        self.assertFalse(is_excluded_tmdb_credit('movie', 350292, 3302848, 'cast'))
+        self.assertFalse(is_excluded_tmdb_credit('tv', 896125, 3302848, 'cast'))
+        self.assertFalse(is_excluded_tmdb_credit('movie', 896125, 3302848, 'crew'))
+
     def test_root_with_aliases_is_not_automatically_reparented(self):
         photo = 'https://example.org/person.jpg'
         candidate = Person.objects.create(name='Same', kp_photo_url=photo)

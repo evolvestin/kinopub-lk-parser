@@ -9,6 +9,7 @@ from urllib3.util.retry import Retry
 from app.models import Country, Genre, Person, Show, ShowCrew
 from app.services.person_matching import find_person_for_tmdb
 from app.services.person_photo_quarantine import quarantine_tmdb_photo_conflicts
+from app.services.reviewed_credit_exclusions import is_excluded_tmdb_credit
 from app.services.show_duration import upsert_show_duration
 from app.services.show_merge import merge_show_records
 from app.services.show_identity import find_exact_show_content_match
@@ -471,7 +472,9 @@ def sync_show_from_tmdb(
     for person_data in cast_data[:30]:
         p_tmdb_id = person_data.get('id')
         p_name = person_data.get('name')
-        if not p_name:
+        if not p_name or is_excluded_tmdb_credit(
+            media_type, details.get('id') or target_tmdb_id, p_tmdb_id, 'cast'
+        ):
             continue
 
         person = find_person_for_tmdb(
@@ -502,7 +505,9 @@ def sync_show_from_tmdb(
 
         p_tmdb_id = person_data.get('id')
         p_name = person_data.get('name')
-        if not p_name:
+        if not p_name or is_excluded_tmdb_credit(
+            media_type, details.get('id') or target_tmdb_id, p_tmdb_id, 'crew'
+        ):
             continue
 
         person = find_person_for_tmdb(
