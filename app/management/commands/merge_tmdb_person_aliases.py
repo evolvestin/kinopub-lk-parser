@@ -56,6 +56,10 @@ class Command(BaseCommand):
                 JOIN app_person alias
                   ON alias.master_person_id IS NULL
                  AND alias.tmdb_id IS NULL
+                 AND ((alias.kinopoisk_person_id IS NOT NULL
+                       AND alias.kinopoisk_person_id = master.kinopoisk_person_id)
+                      OR (alias.kp_photo_url IS NOT NULL AND alias.kp_photo_url <> ''
+                          AND alias.kp_photo_url = master.kp_photo_url))
                  AND lower(
                          trim(
                              replace(
@@ -127,6 +131,12 @@ class Command(BaseCommand):
                     )
                     continue
                 if not master.tmdb_id or alias.tmdb_id:
+                    continue
+                same_kp_id = bool(alias.kinopoisk_person_id and
+                                  alias.kinopoisk_person_id == master.kinopoisk_person_id)
+                same_kp_photo = bool(alias.kp_photo_url and
+                                     alias.kp_photo_url == master.kp_photo_url)
+                if not (same_kp_id or same_kp_photo):
                     continue
                 alias.master_person = master
                 alias.save(update_fields=['master_person'])
