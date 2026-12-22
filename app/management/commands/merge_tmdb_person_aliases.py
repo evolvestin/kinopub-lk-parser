@@ -1,9 +1,9 @@
 from django.core.management.base import BaseCommand
-from django.db import connection, transaction
+from django.db import connection
 
 from app.models import Person
 from app.services.metrics import invalidate_duplicate_photo_urls_cache
-from app.services.verified_person_merge import usable_kp_photo
+from app.services.verified_person_merge import merge_person_aliases
 
 
 class Command(BaseCommand):
@@ -114,46 +114,17 @@ class Command(BaseCommand):
 
     def _apply_candidates(self, candidates):
         merged = 0
-        affected_ids = set()
-        with transaction.atomic():
-            for candidate in candidates:
-                master_id = candidate['master_id']
-                alias_id = candidate['alias_id']
-                locked = (
-                    Person.objects.select_for_update()
-                    .filter(id__in=[master_id, alias_id], master_person__isnull=True)
-                    .in_bulk()
-                )
-                master = locked.get(master_id)
-                alias = locked.get(alias_id)
-                if master is None or alias is None:
-                    self.stderr.write(
-                        self.style.WARNING(f'Skipped changed candidate {master_id} <- {alias_id}')
-                    )
-                    continue
-                if not master.tmdb_id or alias.tmdb_id:
-                    continue
-                same_kp_id = bool(alias.kinopoisk_person_id and
-                                  alias.kinopoisk_person_id == master.kinopoisk_person_id)
-                same_kp_photo = bool(usable_kp_photo(alias.kp_photo_url) and
-                                     alias.kp_photo_url == master.kp_photo_url)
-                if not (same_kp_id or same_kp_photo):
-                    continue
-                alias.master_person = master
-                alias.save(update_fields=['master_person'])
-                affected_ids.add(alias_id)
-                merged += 1
-
-            if affected_ids:
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        """
-                        UPDATE app_showcrew AS sc
-                           SET canonical_person_id = COALESCE(p.master_person_id, p.id)
-                          FROM app_person AS p
-                         WHERE p.id = sc.person_id
-                           AND sc.person_id = ANY(%s)
-                        """,
-                        [list(affected_ids)],
-                    )
+        for candidate in candidates:
+            master_id, alias_id = candidate['master_id'], candidate['alias_id']
+            people = Person.objects.filter(
+                id__in=[master_id, alias_id], master_person__isnull=True
+            ).in_bulk()
+            if (master_id not in people or alias_id not in people
+                    or not people[master_id].tmdb_id or people[alias_id].tmdb_id):
+                continue
+            try:
+                count, _ = merge_person_aliases(master_id, [alias_id])
+                merged += count
+            except ValueError as exc:
+                self.stderr.write(self.style.WARNING(f'Skipped {master_id} <- {alias_id}: {exc}'))
         return merged

@@ -3,7 +3,7 @@ from django.db import connection, transaction
 
 from app.models import Person
 from app.services.metrics import invalidate_duplicate_photo_urls_cache
-from app.services.verified_person_merge import usable_kp_photo
+from app.services.verified_person_merge import merge_person_aliases, usable_kp_photo
 
 
 class Command(BaseCommand):
@@ -49,18 +49,11 @@ class Command(BaseCommand):
                         or not usable_kp_photo(master.kp_photo_url)
                         or master.kp_photo_url != alias.kp_photo_url):
                     raise CommandError(f'Identity evidence changed: {master_id} <- {alias_id}')
-                alias.master_person_id = master_id
-                alias.save(update_fields=['master_person'])
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        """
-                        UPDATE app_showcrew AS sc
-                           SET canonical_person_id = %s
-                         WHERE sc.person_id = %s
-                        """,
-                        [master_id, alias_id],
-                    )
-                merged += 1
+                try:
+                    count, _ = merge_person_aliases(master_id, [alias_id])
+                except ValueError as exc:
+                    raise CommandError(f'Invalid identity {master_id} <- {alias_id}: {exc}') from exc
+                merged += count
         invalidate_duplicate_photo_urls_cache()
         self.stdout.write(self.style.SUCCESS(f'Merged {merged} verified KP aliases.'))
 

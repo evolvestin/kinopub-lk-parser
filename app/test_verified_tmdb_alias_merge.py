@@ -45,6 +45,18 @@ class VerifiedTmdbAliasMergeTests(TestCase):
         alias.refresh_from_db()
         self.assertIsNone(alias.master_person_id)
 
+    def test_merge_command_rejects_conflicting_descendant_identity(self):
+        photo = "https://example.org/verified-group.jpg"
+        master = Person.objects.create(name="Master", tmdb_id=101, kp_photo_url=photo)
+        alias = Person.objects.create(name="Alias", kp_photo_url=photo)
+        child = Person.objects.create(name="Child", tmdb_id=202, master_person=alias)
+        count = Command()._apply_candidates([{"master_id": master.pk, "alias_id": alias.pk}])
+        alias.refresh_from_db()
+        child.refresh_from_db()
+        self.assertEqual(count, 0)
+        self.assertIsNone(alias.master_person_id)
+        self.assertEqual(child.master_person_id, alias.pk)
+
     def test_shared_kinopoisk_id_can_be_merged(self):
         master = Person.objects.create(name="Same Name", tmdb_id=123, kinopoisk_person_id=456)
         alias = Person.objects.create(name="Same Name", kinopoisk_person_id=456)
