@@ -5,6 +5,25 @@ from app.models import Person
 
 
 class VerifiedTmdbAliasMergeTests(TestCase):
+    def test_admin_form_rejects_unverified_parent(self):
+        from app.admin import PersonAdminForm
+
+        root = Person.objects.create(name="Root", kinopoisk_person_id=701)
+        alias = Person.objects.create(name="Alias", kinopoisk_person_id=702)
+        form = PersonAdminForm({"name": "Alias", "kinopoisk_person_id": 702,
+                                "master_person": root.pk}, instance=alias)
+        self.assertFalse(form.is_valid())
+        self.assertIn("master_person", form.errors)
+
+    def test_admin_form_accepts_verified_parent(self):
+        from app.admin import PersonAdminForm
+
+        root = Person.objects.create(name="Root", kinopoisk_person_id=703)
+        alias = Person.objects.create(name="Alias", kinopoisk_person_id=703)
+        form = PersonAdminForm({"name": "Alias", "kinopoisk_person_id": 703,
+                                "master_person": root.pk}, instance=alias)
+        self.assertTrue(form.is_valid(), form.errors)
+
     def test_name_only_candidate_is_not_merged(self):
         master = Person.objects.create(name="Same Name", tmdb_id=123)
         alias = Person.objects.create(name="Same Name", kinopoisk_person_id=456)

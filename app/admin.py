@@ -1549,6 +1549,36 @@ class PersonAdminForm(forms.ModelForm):
     clear_tmdb_photo = forms.BooleanField(required=False, label='Очистить ссылку TMDB')
     clear_kp_photo = forms.BooleanField(required=False, label='Очистить ссылку Кинопоиск')
 
+    def clean(self):
+        cleaned = super().clean()
+        master = cleaned.get('master_person')
+        if not master:
+            return cleaned
+        from copy import copy
+        from app.services.verified_person_merge import validate_person_merge
+
+        if self.instance.pk and self.instance.master_person_id == master.pk:
+            return cleaned
+        if master.pk == self.instance.pk or master.master_person_id:
+            self.add_error('master_person', 'Выберите основную запись без родителя.')
+            return cleaned
+        if self.instance.pk and Person.objects.filter(master_person_id=self.instance.pk).exists():
+            self.add_error('master_person', 'Для записи с дочерними связями используйте действие объединения.')
+            return cleaned
+        candidate = copy(self.instance)
+        for field in ('kinopoisk_person_id', 'kp_photo_url', 'tmdb_id'):
+            if field in cleaned:
+                setattr(candidate, field, cleaned[field])
+        try:
+            validate_person_merge(master, candidate)
+            if candidate.tmdb_id and Person.objects.filter(master_person_id=master.pk, tmdb_id__isnull=False).exclude(
+                pk=candidate.pk
+            ).exclude(tmdb_id=candidate.tmdb_id).exists():
+                raise ValueError('В группе обнаружены разные TMDB ID.')
+        except ValueError as exc:
+            self.add_error('master_person', str(exc))
+        return cleaned
+
     class Meta:
         model = Person
         fields = '__all__'
