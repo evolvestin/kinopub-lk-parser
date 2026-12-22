@@ -74,108 +74,25 @@ class RejectedPersonPhotoTests(TestCase):
         )
         self.assertEqual(known.tmdb_photo_url, 'https://image.tmdb.org/t/p/w200/profile.jpg')
 
-    @override_settings(
-        TMDB_API_KEY='test-key',
-        TMDB_API_BASE_URL='https://tmdb.test/3',
-    )
-    @patch('app.services.person_service.sleep', return_value=None)
+    @override_settings(TMDB_API_KEY='test-key', TMDB_API_BASE_URL='https://tmdb.test/3')
     @patch('app.services.person_service.get_tmdb_session')
-    def test_conflicting_tmdb_candidate_is_rejected_before_retry(
-        self, get_session, _sleep
-    ):
-        known = Person.objects.create(name='Known Person', tmdb_id=123)
-        target = Person.objects.create(name='John Walker', en_name='John Walker')
-        show = Show.objects.create(
-            title='Known Movie', original_title='Known Movie', year=2020, type='Movie'
-        )
-        ShowCrew.objects.create(show=show, person=target)
-
-        response = Mock(status_code=200)
-        response.json.return_value = {
-            'results': [
-                {
-                    'id': 123,
-                    'name': 'John Walker',
-                    'original_name': 'John Walker',
-                    'profile_path': '/profile.jpg',
-                    'known_for': [
-                        {
-                            'title': 'Known Movie',
-                            'original_title': 'Known Movie',
-                            'release_date': '2020-01-01',
-                        }
-                    ],
-                }
-            ]
-        }
-        session = Mock()
-        session.get.return_value = response
-        get_session.return_value = session
-
+    def test_unidentified_person_never_searches_by_name(self, get_session):
+        target = Person.objects.create(name='John Walker', kinopoisk_person_id=123)
         self.assertTrue(fetch_person_photo_from_tmdb(target))
-
+        get_session.assert_not_called()
         target.refresh_from_db()
-        known.refresh_from_db()
-        self.assertIsNone(target.tmdb_photo_url)
         self.assertIsNone(target.tmdb_id)
-        self.assertTrue(
-            RejectedPersonPhoto.objects.filter(
-                person=target,
-                photo_url='https://image.tmdb.org/t/p/w200/profile.jpg',
-            ).exists()
-        )
-        self.assertIsNone(known.tmdb_photo_url)
+        self.assertTrue(target.is_photo_fetched)
 
-    @override_settings(
-        TMDB_API_KEY='test-key',
-        TMDB_API_BASE_URL='https://tmdb.test/3',
-    )
-    @patch('app.services.person_service.sleep', return_value=None)
+    @override_settings(TMDB_API_KEY='test-key', TMDB_API_BASE_URL='https://tmdb.test/3')
     @patch('app.services.person_service.get_tmdb_session')
-    def test_new_tmdb_identity_quarantines_legacy_row_with_shared_photo(
-        self, get_session, _sleep
-    ):
-        target = Person.objects.create(name='New Person', en_name='New Person')
-        show = Show.objects.create(
-            title='Known Movie', original_title='Known Movie', year=2020, type='Movie'
-        )
-        ShowCrew.objects.create(show=show, person=target)
-
+    def test_known_id_fetches_only_its_own_photo(self, get_session):
+        target = Person.objects.create(name='John Walker', tmdb_id=456)
         response = Mock(status_code=200)
-        response.json.return_value = {
-            'results': [
-                {
-                    'id': 456,
-                    'name': 'New Person',
-                    'original_name': 'New Person',
-                    'profile_path': '/profile.jpg',
-                    'known_for': [
-                        {
-                            'title': 'Known Movie',
-                            'original_title': 'Known Movie',
-                            'release_date': '2020-01-01',
-                        }
-                    ],
-                }
-            ]
-        }
-        session = Mock()
-        session.get.return_value = response
-        get_session.return_value = session
-
+        response.json.return_value = {'id': 456, 'profile_path': '/profile.jpg'}
+        get_session.return_value.get.return_value = response
         self.assertTrue(fetch_person_photo_from_tmdb(target))
-
+        get_session.return_value.get.assert_called_once()
+        self.assertEqual(get_session.return_value.get.call_args.args[0], 'https://tmdb.test/3/person/456')
         target.refresh_from_db()
-        self.person.refresh_from_db()
-        self.assertEqual(target.tmdb_id, 456)
-        self.assertEqual(
-            target.tmdb_photo_url,
-            'https://image.tmdb.org/t/p/w200/profile.jpg',
-        )
-        self.assertIsNone(self.person.tmdb_photo_url)
-        self.assertTrue(
-            RejectedPersonPhoto.objects.filter(
-                person=self.person,
-                photo_url='https://image.tmdb.org/t/p/w200/profile.jpg',
-            ).exists()
-        )
+        self.assertEqual(target.tmdb_photo_url, 'https://image.tmdb.org/t/p/w200/profile.jpg')

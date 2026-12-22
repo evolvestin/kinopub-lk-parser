@@ -443,115 +443,24 @@ class Command(LoggableBaseCommand):
             for person in Person.objects.filter(tmdb_id__in=person_ids)
         }
         missing_ids = set(person_ids) - set(people_by_tmdb_id)
-        missing_people = [person_data_by_id[person_id] for person_id in missing_ids]
-        normalized_names = {
-            normalize_person_name(person_data.get('name'))
-            for person_data in missing_people
-            if person_data.get('name')
-        }
-        name_candidates = []
-        if normalized_names:
-            name_candidates = list(
-                Person.objects.filter(master_person__isnull=True, tmdb_id__isnull=True)
-                .annotate(
-                    _tmdb_normalized_name=_normalized_field('name'),
-                    _tmdb_normalized_en_name=_normalized_field('en_name'),
-                )
-                .filter(_tmdb_normalized_name__in=normalized_names)
-            )
-        candidates_by_name = {}
-        for person in name_candidates:
-            candidates_by_name.setdefault(person._tmdb_normalized_name, []).append(person)
-
-        candidate_ids_by_tmdb = {}
-        shared_name_matches = {
-            person_id: []
-            for person_id in missing_ids
-        }
-        for person_id in missing_ids:
-            data = person_data_by_id[person_id]
-            normalized_name = normalize_person_name(data.get('name'))
-            normalized_en_name = normalize_person_name(data.get('original_name'))
-            candidates = candidates_by_name.get(normalized_name, [])
-            if normalized_en_name:
-                candidates = [
-                    person
-                    for person in candidates
-                    if person._tmdb_normalized_en_name == normalized_en_name
-                ]
-            candidate_ids_by_tmdb[person_id] = [person.id for person in candidates]
-
-        candidate_ids = {
-            candidate_id
-            for candidates in candidate_ids_by_tmdb.values()
-            for candidate_id in candidates
-        }
-        if candidate_ids:
-            show_ids = {show_id for show_id, *_ in occurrences}
-            shared_rows = set(
-                ShowCrew.objects.filter(show_id__in=show_ids, person_id__in=candidate_ids)
-                .values_list('show_id', 'person_id')
-            )
-            occurrences_by_tmdb = {}
-            for show_id, person_id, _, _ in occurrences:
-                occurrences_by_tmdb.setdefault(person_id, set()).add(show_id)
-            for person_id in missing_ids:
-                possible = set(candidate_ids_by_tmdb.get(person_id, []))
-                for show_id in occurrences_by_tmdb.get(person_id, set()):
-                    matches = [
-                        candidate_id
-                        for candidate_id in possible
-                        if (show_id, candidate_id) in shared_rows
-                    ]
-                    if len(matches) == 1:
-                        shared_name_matches[person_id].append(matches[0])
-
-        reserved_person_ids = set()
         pending_people = []
         changed_people = {}
         photo_changed_ids = set()
         photo_urls = set()
         for person_id in missing_ids:
-            candidates = candidate_ids_by_tmdb.get(person_id, [])
-            selected_id = candidates[0] if len(candidates) == 1 else None
-            if selected_id in reserved_person_ids:
-                selected_id = None
-            if selected_id is None:
-                for shared_id in shared_name_matches.get(person_id, []):
-                    if shared_id not in reserved_person_ids:
-                        selected_id = shared_id
-                        break
-
             data = person_data_by_id[person_id]
-            if selected_id is None:
-                person = Person(
-                    name=data['name'],
-                    en_name=data.get('original_name') or None,
-                    tmdb_id=person_id,
-                )
-                profile_path = data.get('profile_path')
-                if profile_path:
-                    person.tmdb_photo_url = f'https://image.tmdb.org/t/p/w200{profile_path}'
-                    person.is_photo_fetched = True
-                    photo_urls.add(person.tmdb_photo_url)
-                pending_people.append(person)
-                reserved_person_ids.add(-person_id)
-                continue
-
-            person = next(person for person in name_candidates if person.id == selected_id)
-            reserved_person_ids.add(person.id)
-            person.tmdb_id = person_id
-            if data.get('original_name') and not person.en_name:
-                person.en_name = data['original_name']
+            # A shared name or title cannot establish a new TMDB identity.
+            person = Person(
+                name=data['name'],
+                en_name=data.get('original_name') or None,
+                tmdb_id=person_id,
+            )
             profile_path = data.get('profile_path')
-            if profile_path and not person.tmdb_photo_url:
+            if profile_path:
                 person.tmdb_photo_url = f'https://image.tmdb.org/t/p/w200{profile_path}'
                 person.is_photo_fetched = True
-                photo_changed_ids.add(person.id)
                 photo_urls.add(person.tmdb_photo_url)
-            person.updated_at = now
-            changed_people[person.id] = person
-            people_by_tmdb_id[person_id] = person
+            pending_people.append(person)
 
         for person_id, person in people_by_tmdb_id.items():
             data = person_data_by_id[person_id]
