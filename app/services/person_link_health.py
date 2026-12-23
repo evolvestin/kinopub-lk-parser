@@ -2,9 +2,6 @@
 
 from django.db import connection, transaction
 
-from app.services.director_credit_reconciliation import DIRECTOR_NAMES
-
-
 def _count(sql, params=()):
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
@@ -21,76 +18,23 @@ def run_fast_person_link_check(check):
 
 def calculate_repeated_director_links_metric():
     """Count titles with director credits on multiple rows of one person."""
-    roles = sorted(DIRECTOR_NAMES)
     total = _count(
-        """
-        SELECT count(*) FROM (
-            SELECT show_id, root_id
-            FROM (
-                SELECT c.show_id, c.person_id, c.canonical_person_id AS root_id
-                FROM app_showcrew c
-                WHERE (c.profession = ANY(%s) OR c.en_profession = ANY(%s))
-                  AND c.canonical_person_id IS NOT NULL
-                UNION ALL
-                SELECT c.show_id, c.person_id, coalesce(p.master_person_id, p.id)
-                FROM app_showcrew c JOIN app_person p ON p.id = c.person_id
-                WHERE (c.profession = ANY(%s) OR c.en_profession = ANY(%s))
-                  AND c.canonical_person_id IS NULL
-            ) credits
-            GROUP BY show_id, root_id
-            HAVING min(person_id) <> max(person_id)
-        ) groups
-        """,
-        [roles, roles, roles, roles],
+        "SELECT count(*) FROM app_director_health_group WHERE kind=1 AND members > 1"
     )
     return [{'name': 'director_links', 'value': total}]
 
 
 def calculate_same_name_director_candidates_metric():
     """Count title/name groups with distinct people requiring review."""
-    roles = sorted(DIRECTOR_NAMES)
     total = _count(
-        """
-        WITH multi AS MATERIALIZED (
-            SELECT show_id, array_agg(DISTINCT person_id) AS people
-            FROM app_showcrew
-            WHERE profession = ANY(%s) OR en_profession = ANY(%s)
-            GROUP BY show_id
-            HAVING count(canonical_person_id) <> count(*)
-                OR min(canonical_person_id) <> max(canonical_person_id)
-        )
-        SELECT count(*) FROM (
-            SELECT m.show_id, lower(btrim(p.name))
-            FROM multi m
-            CROSS JOIN LATERAL unnest(m.people) v(id)
-            CROSS JOIN LATERAL (
-                SELECT name, master_person_id, id FROM app_person
-                WHERE id = v.id OFFSET 0
-            ) p
-            WHERE p.name IS NOT NULL AND btrim(p.name) <> ''
-            GROUP BY m.show_id, lower(btrim(p.name))
-            HAVING min(coalesce(p.master_person_id, p.id))
-                <> max(coalesce(p.master_person_id, p.id))
-        ) groups
-        """,
-        [roles, roles],
+        "SELECT count(*) FROM app_director_health_group WHERE kind=2 AND members > 1"
     )
     return [{'name': 'director_candidates', 'value': total}]
 
 
 def calculate_duplicate_kp_person_ids_metric():
     """Count source IDs assigned to multiple root people."""
-    total = _count(
-        """
-        SELECT count(*) FROM (
-            SELECT kinopoisk_person_id
-            FROM app_person
-            WHERE master_person_id IS NULL AND kinopoisk_person_id IS NOT NULL
-            GROUP BY kinopoisk_person_id
-            HAVING min(id) <> max(id)
-        ) groups
-        """
-    )
+    total = _count("SELECT count(*) FROM app_kp_health_group WHERE members > 1")
     return [{'name': 'kp_person_ids', 'value': total}]
 
 
