@@ -26,7 +26,7 @@ from app.models import (
     ViewHistory,
 )
 from app.services.imdb_sync import get_latest_imdb_sync_at
-from app.services.person_link_health import PERSON_LINK_HEALTH_CHECKS
+from app.services.person_link_health import PERSON_LINK_HEALTH_CHECKS, run_fast_person_link_check
 from app.services.metrics import (
     calculate_duplicate_photo_urls_metric,
     calculate_missing_country_meta_metric,
@@ -306,7 +306,11 @@ class Command(LoggableBaseCommand):
                     started_at = time.monotonic()
                     total = None
                     try:
-                        total = sum(item.get(sum_key, 0) for item in func())
+                        if mode == 'fast' and (label, func, sum_key) in PERSON_LINK_HEALTH_CHECKS:
+                            items = run_fast_person_link_check(func)
+                        else:
+                            items = func()
+                        total = sum(item.get(sum_key, 0) for item in items)
                         if mode == 'fast':
                             fast_metric_values[label] = total
                         if total > 0:

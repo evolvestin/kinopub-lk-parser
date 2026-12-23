@@ -1,6 +1,6 @@
 """Fresh database diagnostics for person and director credit links."""
 
-from django.db import connection
+from django.db import connection, transaction
 
 from app.services.director_credit_reconciliation import DIRECTOR_NAMES
 
@@ -9,6 +9,14 @@ def _count(sql, params=()):
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
         return cursor.fetchone()[0]
+
+
+def run_fast_person_link_check(check):
+    """Bound each independent diagnostic in the public report."""
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SET LOCAL statement_timeout = '1500ms'")
+        cursor.execute("SET LOCAL jit = off")
+        return check()
 
 
 def calculate_repeated_director_links_metric():
