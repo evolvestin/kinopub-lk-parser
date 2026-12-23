@@ -1,14 +1,17 @@
 import json
 import tempfile
+from datetime import timedelta
 from io import StringIO
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
+from django.utils import timezone
 
 from app.models import Person, Show, ShowCrew
 from app.services.director_credit_reconciliation import (
     find_source_director_conflicts,
+    record_tmdb_director_evidence,
     reconcile_source_director_conflicts,
 )
 from app.services.person_matching import find_person_for_kinopub, find_person_for_tmdb
@@ -166,6 +169,61 @@ class ReviewedDirectorCreditTests(TestCase):
         }]}}
         self.assertEqual(reconcile_source_director_conflicts(data), [])
         self.assertTrue(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+
+    def test_reconciliation_uses_fresh_tmdb_evidence_for_alias_group(self):
+        self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
+        self.wrong.save()
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        Person.objects.create(name='Alias', master_person=self.wrong, tmdb_id=124)
+        self.show.tmdb_id = 456
+        self.show.save()
+        record_tmdb_director_evidence(self.show, 'movie', [{'id': 999, 'job': 'Director'}])
+        self.show.refresh_from_db()
+        data = {self.show.id: {'persons': [{
+            'id': 222, 'name': 'Same', 'profession': 'director',
+            'photo': 'https://example.org/right.jpg',
+        }]}}
+        self.assertEqual(len(reconcile_source_director_conflicts(data)), 1)
+        self.assertFalse(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+        self.assertTrue(ShowCrew.objects.filter(pk=self.good_credit.pk).exists())
+
+    def test_reconciliation_preserves_supported_or_stale_tmdb_evidence(self):
+        self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
+        self.wrong.tmdb_id = 124
+        self.wrong.save()
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        self.show.tmdb_id = 456
+        self.show.save()
+        data = {self.show.id: {'persons': [{
+            'id': 222, 'name': 'Same', 'profession': 'director',
+            'photo': 'https://example.org/right.jpg',
+        }]}}
+        record_tmdb_director_evidence(self.show, 'movie', [{'id': 124, 'job': 'Director'}])
+        self.show.refresh_from_db()
+        self.assertEqual(reconcile_source_director_conflicts(data), [])
+        record_tmdb_director_evidence(self.show, 'movie', [{'id': 999, 'job': 'Director'}])
+        self.show.refresh_from_db()
+        evidence = self.show.tmdb_director_evidence
+        evidence['fetched_at'] = (timezone.now() - timedelta(days=31)).isoformat()
+        Show.objects.filter(pk=self.show.pk).update(tmdb_director_evidence=evidence)
+        self.assertEqual(reconcile_source_director_conflicts(data), [])
+
+    def test_reconciliation_preserves_alias_confirmed_by_kp(self):
+        self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
+        self.wrong.save()
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        Person.objects.create(name='Alias', master_person=self.wrong, kinopoisk_person_id=333, tmdb_id=124)
+        self.show.tmdb_id = 456
+        self.show.save()
+        record_tmdb_director_evidence(self.show, 'movie', [{'id': 999, 'job': 'Director'}])
+        data = {self.show.id: {'persons': [
+            {'id': 222, 'name': 'Same', 'profession': 'director', 'photo': 'https://example.org/right.jpg'},
+            {'id': 333, 'name': 'Alias', 'profession': 'director'},
+        ]}}
+        self.assertEqual(reconcile_source_director_conflicts(data), [])
 
     def test_reconciliation_preserves_credit_with_aliases(self):
         self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'

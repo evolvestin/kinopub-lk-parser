@@ -1,14 +1,58 @@
 """Reconcile duplicate director links using an existing complete Poiskkino response."""
 
 from collections import defaultdict
+from datetime import timedelta
 
 from django.db import transaction
 from django.db.models import F, Q
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
-from app.models import Person, ShowCrew, UserStatsAggregate, ViewHistory, ViewUserGroup
+from app.models import Person, Show, ShowCrew, UserStatsAggregate, ViewHistory, ViewUserGroup
 from app.services.person_matching import normalize_person_name
 
 DIRECTOR_NAMES = {'режиссер', 'режиссёр', 'режиссеры', 'режиссёры', 'director', 'Directing', 'Director'}
+TMDB_EVIDENCE_MAX_AGE = timedelta(days=30)
+
+
+def record_tmdb_director_evidence(show, media_type, crew):
+    """Store the complete director list from the title response already fetched."""
+    if media_type not in {'movie', 'tv'} or not show.tmdb_id:
+        return
+    target = Show.objects.filter(pk=show.pk, tmdb_id=show.tmdb_id)
+    if not isinstance(crew, list) or any(not isinstance(row, dict) for row in crew):
+        target.update(tmdb_director_evidence=None)
+        return
+    directors = [row for row in crew if row.get('job') == 'Director']
+    if not directors or any(not _source_id(row.get('id')) for row in directors):
+        target.update(tmdb_director_evidence=None)
+        return
+    evidence = {
+        'show_id': show.tmdb_id, 'show_type': show.type, 'media_type': media_type,
+        'director_ids': sorted({_source_id(row['id']) for row in directors}),
+        'fetched_at': timezone.now().isoformat(),
+    }
+    target.update(tmdb_director_evidence=evidence)
+
+
+def _fresh_tmdb_directors(show):
+    evidence = show.tmdb_director_evidence
+    if (not isinstance(evidence, dict) or not show.tmdb_id
+            or evidence.get('show_id') != show.tmdb_id or evidence.get('show_type') != show.type):
+        return None
+    stamp = evidence.get('fetched_at')
+    try:
+        fetched = parse_datetime(stamp) if isinstance(stamp, str) else None
+    except ValueError:
+        return None
+    if not fetched or timezone.is_naive(fetched) or not timedelta(0) <= timezone.now() - fetched <= TMDB_EVIDENCE_MAX_AGE:
+        return None
+    ids = evidence.get('director_ids')
+    if evidence.get('media_type') not in {'movie', 'tv'} or not isinstance(ids, list) or not ids:
+        return None
+    if any(not _source_id(i) for i in ids):
+        return None
+    return {_source_id(i) for i in ids}
 
 
 def _source_id(value):
@@ -108,18 +152,36 @@ def mark_director_stats_dirty(show_ids):
 
 @transaction.atomic
 def reconcile_source_director_conflicts(data_map):
-    """Remove stale KP-only links contradicted by the existing source response."""
+    """Remove links contradicted by the available authoritative source evidence."""
     conflicts = find_source_director_conflicts(data_map)
     ids = [c['wrong_credit_id'] for c in conflicts]
-    # A second provider may independently support the credit. Preserve it.
-    # Aliases can carry independent provider identities. Keep the credit until
-    # the entire person group has been reviewed.
-    roots_with_aliases = Person.objects.filter(
-        master_person_id__in=ShowCrew.objects.filter(id__in=ids).values('person_id')
-    ).values('master_person_id')
-    credits = list(ShowCrew.objects.select_for_update().filter(
-        id__in=ids, person__tmdb_id__isnull=True,
-    ).exclude(person_id__in=roots_with_aliases).values_list('id', 'show_id'))
+    if not ids:
+        return []
+    locked = list(ShowCrew.objects.select_for_update().filter(id__in=ids).values_list('id', 'show_id', 'person_id'))
+    roots = {person_id for _, _, person_id in locked}
+    groups = defaultdict(list)
+    for person in Person.objects.select_for_update().filter(Q(id__in=roots) | Q(master_person_id__in=roots)):
+        groups[person.master_person_id or person.id].append(person)
+    shows = Show.objects.in_bulk({show_id for _, show_id, _ in locked})
+    credits = []
+    for credit_id, show_id, person_id in locked:
+        group = groups[person_id]
+        source_ids = {
+            _source_id(p.get('id')) for p in data_map[show_id]['persons']
+            if p.get('profession') in DIRECTOR_NAMES or p.get('enProfession') in DIRECTOR_NAMES
+            or not (p.get('profession') or p.get('enProfession'))
+        }
+        if any(p.kinopoisk_person_id in source_ids for p in group if p.kinopoisk_person_id):
+            continue
+        tm_ids = {p.tmdb_id for p in group if p.tmdb_id}
+        if tm_ids:
+            tm_directors = _fresh_tmdb_directors(shows[show_id])
+            if tm_directors is None or tm_ids & tm_directors:
+                continue
+        elif len(group) > 1:
+            # An alias with no independent identity still requires review.
+            continue
+        credits.append((credit_id, show_id))
     if not credits:
         return []
     removed = {credit_id for credit_id, _ in credits}

@@ -7,6 +7,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from app.models import Country, Genre, Person, Show, ShowCrew
+from app.services.director_credit_reconciliation import record_tmdb_director_evidence
 from app.services.person_matching import find_person_for_tmdb
 from app.services.person_photo_quarantine import quarantine_tmdb_photo_conflicts
 from app.services.reviewed_credit_exclusions import is_excluded_tmdb_credit
@@ -468,6 +469,8 @@ def sync_show_from_tmdb(
     credits_data = details.get('credits', {})
     cast_data = credits_data.get('cast', [])
     crew_data = credits_data.get('crew', [])
+    if details.get('id') == show.tmdb_id:
+        record_tmdb_director_evidence(show, media_type, credits_data.get('crew'))
 
     for person_data in cast_data[:30]:
         p_tmdb_id = person_data.get('id')

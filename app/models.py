@@ -513,6 +513,7 @@ class Show(BaseModel):
     tmdb_id = models.IntegerField(
         null=True, blank=True, verbose_name='TMDB ID'
     )
+    tmdb_director_evidence = models.JSONField(null=True, blank=True, editable=False)
     tmdb_enrichment_checked_at = models.DateTimeField(
         null=True,
         blank=True,
