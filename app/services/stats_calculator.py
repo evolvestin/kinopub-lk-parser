@@ -1220,7 +1220,7 @@ def generate_group_stats(user, year=None, force=False, allow_pending=False):
     return result
 
 
-GLOBAL_STATS_SNAPSHOT_KEY = 'admin_global_stats_snapshot_v1'
+GLOBAL_STATS_SNAPSHOT_KEY = 'admin_global_stats_snapshot_v2'
 GLOBAL_STATS_REFRESH_COOLDOWN_KEY = 'admin_global_stats_refresh_cooldown_v1'
 
 

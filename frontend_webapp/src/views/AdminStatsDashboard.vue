@@ -110,6 +110,18 @@
         />
       </div>
 
+      <section v-if="Object.keys(episodeParticipation).length" class="card" style="margin-top: 16px;">
+        <div class="label">Участие в сериалах · все эпизоды каталога</div>
+        <div class="li-sub">Подтверждённые эпизоды, независимо от просмотров.</div>
+        <details v-for="(people, role) in episodeParticipation" :key="role"
+                 :open="['actor', 'director', 'writer'].includes(role)" style="margin-top: 12px;">
+          <summary>{{ ({ actor: 'Актёры', director: 'Режиссёры', writer: 'Сценаристы' })[role] || role }}</summary>
+          <div v-for="person in people" :key="person.id" class="li">
+            <span>{{ person.name }}</span><span>{{ person.episodes }} эп.</span>
+          </div>
+        </details>
+      </section>
+
       <div class="grid" style="margin-top: 16px;">
         <LeaderList 
           v-if="hasActorsData"
@@ -192,6 +204,7 @@ import PosterImage from '../components/shared/PosterImage.vue'
 const uiStore = useUIStore()
 
 const stats = ref(window.GLOBAL_STATS)
+const episodeParticipation = ref(window.GLOBAL_STATS?.episode_participation || {})
 const currentYear = ref('all')
 const isLoading = ref(false)
 

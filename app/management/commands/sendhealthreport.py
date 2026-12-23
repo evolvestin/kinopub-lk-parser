@@ -27,6 +27,7 @@ from app.models import (
 )
 from app.services.imdb_sync import get_latest_imdb_sync_at
 from app.services.person_link_health import PERSON_LINK_HEALTH_CHECKS, run_fast_person_link_check
+from app.services.series_duplicate_health import calculate_series_duplicate_candidates
 from app.services.metrics import (
     calculate_duplicate_photo_urls_metric,
     calculate_missing_country_meta_metric,
@@ -264,6 +265,7 @@ class Command(LoggableBaseCommand):
 
         strict_data_checks = [
             *PERSON_LINK_HEALTH_CHECKS,
+            ('Возможные дубли сериалов', calculate_series_duplicate_candidates, 'value'),
             ('Нет рейтинга KP', calculate_missing_kp_metric, 'value'),
             ('Нет рейтинга IMDb', calculate_missing_imdb_metric, 'value'),
             ('KinoPub без года', calculate_missing_year_metric, 'value'),

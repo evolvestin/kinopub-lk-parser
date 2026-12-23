@@ -32,11 +32,22 @@
               <div v-if="personInfo.professions?.length" style="font-size:13px; color:var(--text-muted); font-weight:600; margin-top:4px; letter-spacing:0.3px;">
                   {{ personInfo.professions.join(' · ') }}
               </div>
+              <div v-for="(count, role) in personInfo.episode_counts_by_role" :key="role" class="li-sub">
+                  {{ role }} · {{ count }} эп.
+              </div>
           </div>
       </div>
 
       <div class="hist-grid" style="padding: 0 16px;">
-        <ShowCard v-for="item in items" :key="item.id" :show="item" />
+        <div v-for="item in items" :key="item.id">
+          <ShowCard :show="item" />
+          <div v-for="(count, role) in item.episode_counts_by_role" :key="role" class="li-sub">
+            {{ role }} · {{ count }} эп.
+          </div>
+          <div v-if="type === 'person' && item.is_series && !Object.keys(item.episode_counts_by_role || {}).length" class="li-sub">
+            Число эпизодов неизвестно
+          </div>
+        </div>
         <div v-if="!items.length" class="empty">Пусто</div>
       </div>
 

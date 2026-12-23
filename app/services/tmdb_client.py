@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from app.models import Country, Genre, Person, Show, ShowCrew
+from app.models import Country, Genre, Person, SeriesTmdbLink, Show, ShowCrew
 from app.services.director_credit_reconciliation import record_tmdb_director_evidence
 from app.services.person_matching import find_person_for_tmdb
 from app.services.person_photo_quarantine import quarantine_tmdb_photo_conflicts
@@ -15,7 +15,7 @@ from app.services.show_duration import upsert_show_duration
 from app.services.show_merge import merge_show_records
 from app.services.show_identity import find_exact_show_content_match
 from app.utils import normalize_country_name
-from shared.constants import SHOW_TYPE_MAPPING, ShowType
+from shared.constants import SERIES_TYPES, SHOW_TYPE_MAPPING, ShowType
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +108,44 @@ class TMDBClient:
             else:
                 params['api_key'] = self.api_key
         return headers, params
+
+    def _get_catalog_json(self, path, extra_params=None):
+        if not self.api_key:
+            raise ValueError('TMDB API key is not configured')
+        headers, params = self._get_headers_and_params()
+        params.update(extra_params or {})
+        try:
+            response = self.session.get(
+                f'{self.base_url}/{path}', headers=headers, params=params, timeout=15
+            )
+            if response.status_code == 404:
+                return None
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as error:
+            raise SafeTMDBRequestError(error) from None
+
+    def get_series_aggregate_credits(self, tmdb_id):
+        return self._get_catalog_json(f'tv/{tmdb_id}/aggregate_credits')
+
+    def get_series_title_evidence(self, tmdb_id):
+        return self._get_catalog_json(f'tv/{tmdb_id}', {'append_to_response': 'alternative_titles'})
+
+    def find_tv_by_title_imdb_id(self, imdb_id):
+        """Resolve a series title identifier without consulting person identities."""
+        headers, params = self._get_headers_and_params()
+        params['external_source'] = 'imdb_id'
+        try:
+            response = self.session.get(
+                f'{self.base_url}/find/{imdb_id}', headers=headers, params=params, timeout=15
+            )
+            if response.status_code == 404:
+                return None
+            response.raise_for_status()
+            results = response.json().get('tv_results', [])
+            return results[0].get('id') if len(results) == 1 else None
+        except requests.RequestException as error:
+            raise SafeTMDBRequestError(error) from None
 
     def get_details(self, tmdb_id: int, media_type: str = 'movie') -> dict | None:
         if not self.api_key:
@@ -239,6 +277,19 @@ def sync_show_from_tmdb(
         show = Show.objects.filter(id=show_id).first()
     if not show and tmdb_id:
         show = Show.objects.filter(tmdb_id=tmdb_id, type=resolved_type).first()
+    if not show and tmdb_id and media_type == 'tv':
+        candidates = list(Show.objects.filter(tmdb_id=tmdb_id, type__in=SERIES_TYPES).order_by('pk')[:2])
+        if len(candidates) == 1:
+            show = candidates[0]
+        elif candidates:
+            return None
+    if not show and tmdb_id and media_type == 'tv':
+        links = SeriesTmdbLink.objects.filter(tmdb_id=tmdb_id, title_verified=True).select_related('show')
+        link = links.order_by('-show__kinopub_id', 'show_id').first()
+        if link:
+            show = link.show
+        elif SeriesTmdbLink.objects.filter(tmdb_id=tmdb_id, title_verified=False).exists():
+            return None
     if not show and imdb_id:
         show = Show.objects.filter(imdb_id=imdb_id).first()
 
@@ -452,6 +503,8 @@ def sync_show_from_tmdb(
     show.type = resolved_type
 
     show.save()
+    if media_type == 'tv' and show.pk:
+        SeriesTmdbLink.objects.filter(show_id=show.pk, tmdb_id=show.tmdb_id).delete()
 
     for g_data in details.get('genres', []):
         g_name = g_data.get('name')

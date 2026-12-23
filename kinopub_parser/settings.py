@@ -483,6 +483,31 @@ CELERY_BEAT_SCHEDULE = {
 if ENVIRONMENT == 'PROD':
     CELERY_BEAT_SCHEDULE.update(
         {
+            'sync_series_participation': {
+                'task': 'app.tasks.sync_series_participation_task',
+                'schedule': crontab(minute=35),
+                'options': {'queue': 'metrics', 'expires': 1800},
+            },
+            'link_series_person_identities': {
+                'task': 'app.tasks.link_series_person_identities_task',
+                'schedule': crontab(minute=50),
+                'options': {'queue': 'metrics', 'expires': 300},
+            },
+            'link_series_tmdb_ids': {
+                'task': 'app.tasks.link_series_tmdb_ids_task',
+                'schedule': crontab(minute=20),
+                'options': {'queue': 'metrics', 'expires': 300},
+            },
+            'verify_series_tmdb_links': {
+                'task': 'app.tasks.verify_series_tmdb_links_task',
+                'schedule': crontab(minute=25),
+                'options': {'queue': 'metrics', 'expires': 300},
+            },
+            'merge_verified_series_duplicates': {
+                'task': 'app.tasks.merge_verified_series_duplicates_task',
+                'schedule': crontab(hour=3, minute=15),
+                'options': {'queue': 'metrics', 'expires': 1800},
+            },
             'process_queues': {
                 'task': 'app.tasks.process_queues_task',
                 'schedule': crontab(minute='*/15'),  # Каждые 15 минут

@@ -10,11 +10,15 @@ from app.models import (
     ShowCrew,
     ShowDuration,
     ShowPoster,
+    SeriesParticipation,
+    SeriesParticipationScan,
+    SeriesTmdbLink,
     UserRating,
     ViewHistory,
     WishlistItem,
 )
 from shared.media import build_poster_url
+from shared.constants import SERIES_TYPES
 
 
 class ShowMergeConflictError(Exception):
@@ -178,6 +182,13 @@ def _merge_posters(canonical_id, duplicate_id, stats):
     for row in rows:
         existing = existing_by_key.get((row.source, row.variant))
         if existing:
+            if row.external_id and existing.external_id and row.external_id != existing.external_id:
+                variant = f'alt-{row.external_id}'[:20]
+                if (row.source, variant) not in existing_by_key:
+                    ShowPoster.objects.filter(pk=row.pk).update(show_id=canonical_id, variant=variant)
+                    existing_by_key[(row.source, variant)] = row
+                    stats.posters_moved += 1
+                    continue
             changed_fields = []
             if not existing.url and row.url:
                 existing.url = row.url
@@ -222,6 +233,40 @@ def _merge_crew(canonical_id, duplicate_id, stats):
         else:
             ShowCrew.objects.filter(pk=row.pk).update(show_id=canonical_id)
             stats.crew_moved += 1
+
+
+def _merge_series_participation(canonical_id, duplicate_id):
+    for row in SeriesParticipation.objects.filter(show_id=duplicate_id).iterator():
+        existing, created = SeriesParticipation.objects.get_or_create(
+            show_id=canonical_id, person_id=row.person_id, role=row.role, source=row.source,
+            defaults={'episode_count': row.episode_count},
+        )
+        if not created and existing.episode_count is None and row.episode_count is not None:
+            existing.episode_count = row.episode_count
+            existing.save(update_fields=['episode_count'])
+    SeriesParticipation.objects.filter(show_id=duplicate_id).delete()
+    for row in SeriesParticipationScan.objects.filter(show_id=duplicate_id).iterator():
+        SeriesParticipationScan.objects.get_or_create(
+            show_id=canonical_id, source=row.source, defaults={'available': row.available}
+        )
+    SeriesParticipationScan.objects.filter(show_id=duplicate_id).delete()
+
+
+def _merge_series_tmdb_links(canonical, duplicate):
+    links = list(SeriesTmdbLink.objects.filter(show_id__in=[canonical.pk, duplicate.pk]))
+    if not links:
+        return
+    ids = {link.tmdb_id for link in links} | {
+        show.tmdb_id for show in (canonical, duplicate) if show.tmdb_id is not None
+    }
+    if len(ids) > 1:
+        raise ShowMergeConflictError('Conflicting series TMDB links')
+    if canonical.tmdb_id or duplicate.tmdb_id:
+        SeriesTmdbLink.objects.filter(pk__in=[link.pk for link in links]).delete()
+    else:
+        keep = next((link for link in links if link.show_id == canonical.pk), links[0])
+        SeriesTmdbLink.objects.filter(pk=keep.pk).update(show_id=canonical.pk)
+        SeriesTmdbLink.objects.filter(pk__in=[link.pk for link in links if link.pk != keep.pk]).delete()
 
 
 def _merge_durations(canonical_id, duplicate_id, stats):
@@ -373,6 +418,7 @@ def merge_show_records(
     duplicate_id: int,
     allow_tmdb_conflict=False,
     preferred_imdb_id=None,
+    allow_kinopub_alias=False,
 ) -> ShowMergeStats:
     if canonical_id == duplicate_id:
         raise ShowMergeConflictError('Cannot merge a show into itself')
@@ -387,12 +433,21 @@ def merge_show_records(
     canonical = shows[canonical_id]
     duplicate = shows[duplicate_id]
     stats = ShowMergeStats(canonical_id=canonical_id, duplicate_id=duplicate_id)
+    _merge_series_tmdb_links(canonical, duplicate)
 
     # A 3D KinoPub page is a second source item, not a second movie. Retain
     # its source ID/poster before deleting the duplicate row. This also makes
     # subsequent parser visits resolve back to the canonical show.
     _ensure_kinopub_poster(canonical)
     _ensure_kinopub_poster(duplicate)
+    if (
+        allow_kinopub_alias and canonical.kinopub_id and duplicate.kinopub_id
+        and canonical.kinopub_id != duplicate.kinopub_id
+    ):
+        if canonical.type not in SERIES_TYPES or duplicate.type not in SERIES_TYPES:
+            raise ShowMergeConflictError('KinoPub aliases are only enabled for verified series')
+        Show.objects.filter(pk=duplicate.pk).update(kinopub_id=None)
+        duplicate.kinopub_id = None
     if (
         canonical.kinopub_id
         and duplicate.kinopub_id
@@ -414,6 +469,7 @@ def merge_show_records(
     canonical.genres.add(*duplicate.genres.all())
     _merge_posters(canonical_id, duplicate_id, stats)
     _merge_crew(canonical_id, duplicate_id, stats)
+    _merge_series_participation(canonical_id, duplicate_id)
     _merge_durations(canonical_id, duplicate_id, stats)
     _merge_histories(canonical_id, duplicate_id, stats)
     _merge_ratings(canonical_id, duplicate_id, stats)

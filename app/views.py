@@ -118,6 +118,7 @@ from shared.constants import (
     PROFESSIONS_PLURAL_MAP_RU,
     RAW_TO_NORMALIZED_COUNTRY,
     RAW_TO_NORMALIZED_GENRE,
+    SERIES_TYPES,
     SHOW_STATUS_DISPLAY_RU,
     SHOW_TYPE_MAPPING,
     SHOW_TYPE_DISPLAY_RU,
@@ -1941,6 +1942,9 @@ def webapp_get_show_full(request, show_id):
 
         crew_grouped = defaultdict(list)
         seen_canonical_by_prof = defaultdict(set)
+        from app.services.person_episode_participation import show_episode_participation
+
+        episode_counts = show_episode_participation(show.id) if show.type in SERIES_TYPES else {}
 
         for crew_member in show.showcrew_set.all():
             person = crew_member.person.canonical
@@ -1958,8 +1962,21 @@ def webapp_get_show_full(request, show_id):
                     'name': person.name,
                     'photo_url': person.photo_url,
                     'fallback_photo_url': person.kp_photo_url if person.tmdb_photo_url else None,
+                    'confirmed_episode_count': episode_counts.get((norm_ru, person.id)),
                 }
             )
+
+        extra_people = Person.objects.in_bulk({pid for _, pid in episode_counts})
+        for (role, pid), count in episode_counts.items():
+            if pid in seen_canonical_by_prof[role] or pid not in extra_people:
+                continue
+            person = extra_people[pid]
+            seen_canonical_by_prof[role].add(pid)
+            crew_grouped[role].append({
+                'id': pid, 'name': person.name, 'photo_url': person.photo_url,
+                'fallback_photo_url': person.kp_photo_url if person.tmdb_photo_url else None,
+                'confirmed_episode_count': count,
+            })
 
         preferred_order = [
             'Актёр',
@@ -2176,10 +2193,19 @@ def webapp_get_collection(request, collection_type, item_id):
 
         if collection_type == 'person':
             base_person = Person.objects.get(id=int(item_id))
+            if hasattr(base_person, 'series_identity'):
+                base_person = base_person.series_identity.local_person
             person = base_person.canonical
 
             target_ids = [person.id] + list(person.aliases.values_list('id', flat=True))
-            shows = shows.filter(showcrew__person__id__in=target_ids)
+            from app.models import SeriesPersonIdentity
+
+            target_ids += list(SeriesPersonIdentity.objects.filter(
+                local_person_id__in=target_ids
+            ).values_list('tmdb_person_id', flat=True))
+            shows = shows.filter(
+                Q(showcrew__person__id__in=target_ids) | Q(seriesparticipation__person_id__in=target_ids)
+            )
             title = person.name
 
             crew_qs = ShowCrew.objects.filter(person_id__in=target_ids)
@@ -2237,6 +2263,12 @@ def webapp_get_collection(request, collection_type, item_id):
 
         view_user = get_webapp_user(request)
         user_ratings = _get_user_ratings_for_shows(view_user, [s.id for s in shows_to_return])
+        participation = {}
+        if collection_type == 'person':
+            from app.services.person_episode_participation import person_episode_participation
+
+            participation = person_episode_participation(target_ids, [s.id for s in shows_to_return])
+            person_info['episode_counts_by_role'] = participation['by_role']
 
         results = []
         for show in shows_to_return:
@@ -2251,6 +2283,9 @@ def webapp_get_collection(request, collection_type, item_id):
                         show.kinopub_id, show.tmdb_poster_path, 'medium'
                     ),
                     'user_rating': user_ratings.get(show.id),
+                    **({'episode_counts_by_role': participation['by_show'].get(show.id, {}),
+                        'is_series': show.type in SERIES_TYPES}
+                       if collection_type == 'person' else {}),
                 }
             )
 

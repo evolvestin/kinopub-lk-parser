@@ -16,6 +16,7 @@ from shared.constants import (
     RAW_TO_NORMALIZED_EN,
     RAW_TO_NORMALIZED_GENRE,
     RAW_TO_NORMALIZED_RU,
+    SERIES_TYPES,
     TaskRunStatus,
     UserRole,
 )
@@ -671,6 +672,13 @@ class Show(BaseModel):
         ]
         indexes = [
             models.Index(
+                Lower(Trim('title')), Lower(Trim('original_title')), models.F('type'), models.F('year'),
+                include=['kinopub_id', 'tmdb_id'],
+                condition=Q(type__in=SERIES_TYPES, ignore_collision=False, is_3d=False)
+                & (Q(kinopub_id__isnull=False) | Q(tmdb_id__isnull=False)),
+                name='idx_series_title_candidates',
+            ),
+            models.Index(
                 fields=['-poiskkino_updated_at'],
                 name='idx_show_kp_rating_updated',
                 condition=Q(poiskkino_updated_at__isnull=False),
@@ -878,6 +886,52 @@ class ViewHistory(BaseModel):
         unique_together = [['show', 'view_date', 'season_number', 'episode_number']]
         verbose_name = 'View history record'
         verbose_name_plural = 'View history records'
+
+
+class SeriesTmdbLink(models.Model):
+    show = models.OneToOneField(Show, on_delete=models.CASCADE, related_name='series_tmdb_link')
+    tmdb_id = models.PositiveIntegerField(db_index=True)
+    evidence_url = models.URLField(max_length=500)
+    title_verified = models.BooleanField(default=False)
+    title_checked_at = models.DateTimeField(null=True)
+
+
+class SeriesPersonIdentity(models.Model):
+    """Verified cross-source identity used only for series participation."""
+
+    tmdb_person = models.OneToOneField(Person, on_delete=models.CASCADE, related_name='series_identity')
+    local_person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='series_identity_links')
+    evidence_url = models.URLField(max_length=500)
+    verified_at = models.DateTimeField(auto_now=True)
+
+
+class SeriesParticipation(models.Model):
+    """Source-reported episode count for one person and role in a series."""
+
+    show = models.ForeignKey(Show, on_delete=models.CASCADE)
+    person = models.ForeignKey(Person, on_delete=models.CASCADE)
+    role = models.CharField(max_length=100)
+    source = models.CharField(max_length=30)
+    episode_count = models.PositiveIntegerField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['show', 'person', 'role', 'source'], name='uniq_series_participation'
+            ),
+        ]
+
+
+class SeriesParticipationScan(models.Model):
+    show = models.ForeignKey(Show, on_delete=models.CASCADE)
+    source = models.CharField(max_length=30)
+    available = models.BooleanField(default=True)
+    fetched_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['show', 'source'], name='uniq_series_participation_scan'),
+        ]
 
 
 class ShowDuration(BaseModel):

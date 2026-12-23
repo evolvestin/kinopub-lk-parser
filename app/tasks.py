@@ -949,6 +949,9 @@ def refresh_global_stats_task():
     logging.info('Starting global admin stats snapshot refresh.')
     try:
         stats = generate_global_stats(force=True)
+        from app.services.person_episode_participation import global_episode_participation
+
+        stats['episode_participation'] = global_episode_participation()
         snapshot, created = SiteMetric.objects.get_or_create(
             key=GLOBAL_STATS_SNAPSHOT_KEY,
             defaults={'data': stats},
@@ -963,6 +966,71 @@ def refresh_global_stats_task():
         cache.delete(GLOBAL_STATS_REFRESH_COOLDOWN_KEY)
         logging.exception('Global admin stats snapshot refresh failed.')
         raise
+
+
+@shared_task(name='app.tasks.sync_series_participation_task', time_limit=1800, soft_time_limit=1700)
+def sync_series_participation_task():
+    from app.services.tmdb_series_participation import sync_tmdb_series_participation
+
+    return sync_tmdb_series_participation(limit=100, workers=1)
+
+
+@shared_task(time_limit=300, soft_time_limit=270)
+@single_instance_task(lock_name='series_identity_lookup', timeout=300)
+def link_series_person_identities_task():
+    from app.management.commands.link_series_person_identities import link_kp_identity_batch
+    from app.models import SiteMetric
+
+    cursor = SiteMetric.objects.filter(key='series_kp_identity_cursor').first()
+    after = (cursor.data or {}).get('after', 0) if cursor else 0
+    checked, linked, after = link_kp_identity_batch(after, 500, True)
+    if not checked:
+        after = 0
+    if cursor:
+        cursor.data = {'after': after}
+        cursor.save(update_fields=['data', 'updated_at'])
+    else:
+        SiteMetric.objects.create(key='series_kp_identity_cursor', data={'after': after})
+    return {'checked': checked, 'linked': linked, 'after': after}
+
+
+@shared_task(time_limit=300, soft_time_limit=270)
+@single_instance_task(lock_name='series_tmdb_link_lookup', timeout=300)
+def link_series_tmdb_ids_task():
+    from app.management.commands.link_series_tmdb_ids import link_series_ids
+    from app.models import SiteMetric
+
+    cursor = SiteMetric.objects.filter(key='series_tmdb_link_cursor').first()
+    after = (cursor.data or {}).get('after', 0) if cursor else 0
+    checked, linked, after = link_series_ids(after, 100, True)
+    if not checked:
+        after = 0
+    if cursor:
+        cursor.data = {'after': after}
+        cursor.save(update_fields=['data', 'updated_at'])
+    else:
+        SiteMetric.objects.create(key='series_tmdb_link_cursor', data={'after': after})
+    return {'checked': checked, 'linked': linked, 'after': after}
+
+
+@shared_task(time_limit=300, soft_time_limit=270)
+@single_instance_task(lock_name='series_tmdb_title_verification', timeout=300)
+def verify_series_tmdb_links_task():
+    from app.management.commands.verify_series_tmdb_links import verify_batch
+
+    verified, review, checked = verify_batch(100, 4)
+    return {'verified': verified, 'review': review, 'checked': checked}
+
+
+@shared_task(time_limit=1800, soft_time_limit=1700)
+@single_instance_task(lock_name='merge_verified_series_duplicates', timeout=1800)
+def merge_verified_series_duplicates_task():
+    from io import StringIO
+    from django.core.management import call_command
+
+    output = StringIO()
+    call_command('merge_verified_series_duplicates', apply=True, limit=100, stdout=output)
+    return output.getvalue()[-1000:]
 
 
 @shared_task

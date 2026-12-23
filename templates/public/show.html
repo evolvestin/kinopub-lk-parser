@@ -61,7 +61,7 @@
     <div class="crew-grid">
       {% for group in crew %}
       <section class="crew-group"><h3>{{ group.title }}</h3><div class="crew-list">
-        {% for person in group.people %}<div class="crew-person">{% if person.photo_url %}<img src="{{ person.photo_url }}" alt="{{ person.name }}" width="48" height="48" loading="lazy" decoding="async">{% else %}<span class="crew-avatar" aria-hidden="true">{{ person.name|slice:":1" }}</span>{% endif %}<span>{{ person.name }}</span></div>{% endfor %}
+        {% for person in group.people %}<div class="crew-person">{% if person.photo_url %}<img src="{{ person.photo_url }}" alt="{{ person.name }}" width="48" height="48" loading="lazy" decoding="async">{% else %}<span class="crew-avatar" aria-hidden="true">{{ person.name|slice:":1" }}</span>{% endif %}<span>{{ person.name }}{% if person.confirmed_episode_count != None %} · {{ person.confirmed_episode_count }} эп.{% endif %}</span></div>{% endfor %}
       </div></section>
       {% endfor %}
     </div>

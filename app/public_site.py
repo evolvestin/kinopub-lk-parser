@@ -272,6 +272,9 @@ def show_detail(request, show_id):
 
     grouped_crew = {}
     seen_people = set()
+    from app.services.person_episode_participation import show_episode_participation
+
+    episode_counts = show_episode_participation(show.pk) if show.public_is_series else {}
     for credit in show.showcrew_set.all():
         person = credit.person.canonical
         profession = credit.normalized_profession
@@ -286,6 +289,17 @@ def show_detail(request, show_id):
             'name': person.name,
             'photo_url': person.photo_url,
             'profession': profession,
+            'confirmed_episode_count': episode_counts.get((profession, person.pk)),
+        })
+
+    extra_people = Person.objects.in_bulk({pid for _, pid in episode_counts})
+    for (profession, pid), count in episode_counts.items():
+        if (profession, pid) in seen_people or pid not in extra_people:
+            continue
+        person = extra_people[pid]
+        grouped_crew.setdefault(profession, []).append({
+            'name': person.name, 'photo_url': person.photo_url,
+            'profession': profession, 'confirmed_episode_count': count,
         })
 
     preferred_professions = [

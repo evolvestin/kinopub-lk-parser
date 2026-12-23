@@ -5,7 +5,12 @@
       :fallback-url="person.fallback_photo_url"
       :name="person.name"
     />
-    <div class="person-name">{{ person.name }}</div>
+    <div>
+      <div class="person-name">{{ person.name }}</div>
+      <div v-if="person.confirmed_episode_count != null" class="li-sub">
+        Эпизодов: {{ person.confirmed_episode_count }}
+      </div>
+    </div>
   </div>
 </template>
 
