@@ -672,6 +672,13 @@ class Show(BaseModel):
         ]
         indexes = [
             models.Index(
+                fields=['id'],
+                include=['title', 'original_title', 'type', 'year', 'kinopub_id', 'tmdb_id'],
+                condition=Q(type__in=SERIES_TYPES, ignore_collision=False, is_3d=False, year__isnull=False)
+                & (Q(kinopub_id__isnull=False) | Q(tmdb_id__isnull=False)),
+                name='idx_series_health_cover',
+            ),
+            models.Index(
                 Lower(Trim('title')), Lower(Trim('original_title')), models.F('type'), models.F('year'),
                 include=['kinopub_id', 'tmdb_id'],
                 condition=Q(type__in=SERIES_TYPES, ignore_collision=False, is_3d=False)
