@@ -2,112 +2,135 @@ import gzip
 import io
 import json
 import sys
+from collections import defaultdict
+from itertools import islice
 
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
-from app.models import Person, SeriesParticipationScan, SeriesTmdbLink, Show
-from app.services.series_participation import replace_series_participation
+from app.models import Person, SeriesParticipation, SeriesParticipationScan, SeriesTmdbLink, Show
 from app.management.commands.link_series_person_identities import save_pairs
 from app.management.commands.link_series_tmdb_ids import kp_title_id
 from app.management.commands.link_series_tmdb_by_title import title_imdb_id
 from shared.constants import SERIES_TYPES
 
 
+def validate(row):
+    credits = row.get('credits')
+    if not isinstance(row.get('available'), bool) or not isinstance(credits, list) or any(
+        not isinstance(c, list) or len(c) != 4 or not isinstance(c[0], int)
+        or not isinstance(c[1], str) or not isinstance(c[2], str) or len(c[2]) > 100
+        or (c[3] is not None and (not isinstance(c[3], int) or c[3] < 0))
+        for c in credits
+    ):
+        raise CommandError('Invalid archive record')
+    if not row['available'] and credits:
+        raise CommandError('Unavailable scan contains credits')
+
+
+def match_batch(rows):
+    direct, kinopub = defaultdict(list), defaultdict(list)
+    shows = Show.objects.filter(type__in=SERIES_TYPES)
+    for show in shows.filter(tmdb_id__in={r['show'] for r in rows}):
+        direct[show.tmdb_id].append(show)
+    for show in shows.filter(kinopub_id__in={r['kinopub'] for r in rows if r.get('kinopub')}):
+        kinopub[show.kinopub_id].append(show)
+    matches, used = [], set()
+    for row in rows:
+        evidence = row.get('tmdb_evidence') or ''
+        if row.get('kinopub') and evidence.startswith('https://www.wikidata.org/entity/Q'):
+            candidates = [s for s in kinopub[row['kinopub']]
+                          if row.get('kp_id') and kp_title_id(s.kinopoisk_url) == row['kp_id']
+                          and s.tmdb_id in (None, row['show'])]
+        elif row.get('kinopub') and row.get('imdb_title_id') and evidence == (
+            f"https://www.themoviedb.org/tv/{row['show']}"
+        ):
+            candidates = [s for s in kinopub[row['kinopub']]
+                          if title_imdb_id(s) == row['imdb_title_id'] and s.tmdb_id in (None, row['show'])]
+        else:
+            candidates = direct[row['show']]
+        if len(candidates) != 1 or candidates[0].pk in used:
+            continue
+        show = candidates[0]
+        used.add(show.pk)
+        matches.append((show, row))
+    return matches
+
+
+@transaction.atomic
+def write_batch(matches):
+    ids = [show.pk for show, _ in matches]
+    list(Show.objects.select_for_update().filter(pk__in=ids).order_by('pk').values_list('pk', flat=True))
+    names = {pid: name[:255] for _, row in matches for pid, name, _, _ in row['credits']}
+    people = Person.objects.in_bulk(names, field_name='tmdb_id')
+    Person.objects.bulk_create([
+        Person(tmdb_id=pid, name=names[pid]) for pid in names.keys() - people.keys()
+    ], ignore_conflicts=True, batch_size=1000)
+    people = Person.objects.in_bulk(names, field_name='tmdb_id')
+    available_ids = [show.pk for show, row in matches if row['available']]
+    SeriesParticipation.objects.filter(show_id__in=available_ids, source='tmdb').delete()
+    SeriesParticipation.objects.bulk_create([
+        SeriesParticipation(show_id=show.pk, source='tmdb', person_id=people[pid].pk,
+                            role=role, episode_count=count)
+        for show, row in matches for pid, _, role, count in row['credits']
+    ], batch_size=1000)
+    SeriesParticipationScan.objects.bulk_create([
+        SeriesParticipationScan(show_id=show.pk, source='tmdb', available=row['available'])
+        for show, row in matches
+    ], update_conflicts=True, update_fields=['available', 'fetched_at'],
+       unique_fields=['show', 'source'], batch_size=1000)
+    SeriesTmdbLink.objects.bulk_create([
+        SeriesTmdbLink(show_id=show.pk, tmdb_id=row['show'], evidence_url=row['tmdb_evidence'],
+                       title_verified=True)
+        for show, row in matches if show.tmdb_id is None
+    ], update_conflicts=True, update_fields=['tmdb_id', 'evidence_url', 'title_verified'],
+       unique_fields=['show'], batch_size=1000)
+
+
 class Command(BaseCommand):
-    help = 'Import an exported series participation archive. Dry run unless --apply is supplied.'
+    help = 'Import an exported series participation archive in batches.'
 
     def add_arguments(self, parser):
         parser.add_argument('--file', required=True, help='Gzip archive path, or - for stdin')
+        parser.add_argument('--batch', type=int, default=200)
         mode = parser.add_mutually_exclusive_group(required=True)
-        mode.add_argument('--dry-run', action='store_true', help='Validate only, without database writes')
-        mode.add_argument('--apply', action='store_true', help='Write validated records')
+        mode.add_argument('--dry-run', action='store_true')
+        mode.add_argument('--apply', action='store_true')
 
     def handle(self, *args, **options):
+        if options['batch'] < 1:
+            raise CommandError('Batch must be positive')
         scans = skipped = links = 0
-        identities = []
-
-        def flush_identities():
-            nonlocal links
-            if not identities or not options['apply']:
-                identities.clear()
-                return
-            people = dict(Person.objects.filter(
-                tmdb_id__in=[tm for tm, _, _ in identities], series_identity__isnull=True
-            ).values_list('tmdb_id', 'pk'))
-            pairs = {}
-            for tm, kp, evidence in identities:
-                if tm in people and evidence.startswith('https://'):
-                    pairs.setdefault(tm, set()).add((kp, evidence))
-            links += save_pairs([(people[tm], tm) for tm in pairs], pairs, True)
-            identities.clear()
-
         archive = (io.TextIOWrapper(gzip.GzipFile(fileobj=sys.stdin.buffer), encoding='utf-8')
                    if options['file'] == '-' else gzip.open(options['file'], 'rt', encoding='utf-8'))
         with archive as stream:
-            for line in stream:
-                row = json.loads(line)
-                if 'identity' in row:
-                    tmdb, kp, evidence = row['identity']
-                    identities.append((tmdb, kp, evidence))
-                    if len(identities) >= 500:
-                        flush_identities()
-                    continue
-                matches = []
-                if row.get('kinopub') and (row.get('tmdb_evidence') or '').startswith(
-                    'https://www.wikidata.org/entity/Q'
-                ):
-                    matches = list(Show.objects.filter(
-                        kinopub_id=row['kinopub'], type__in=SERIES_TYPES
-                    )[:2])
-                    matches = [show for show in matches if row.get('kp_id') and
-                               kp_title_id(show.kinopoisk_url) == row['kp_id'] and
-                               show.tmdb_id in (None, row['show'])]
-                elif row.get('kinopub') and row.get('imdb_title_id') and row.get('tmdb_evidence') == (
-                    f"https://www.themoviedb.org/tv/{row['show']}"
-                ):
-                    matches = list(Show.objects.filter(
-                        kinopub_id=row['kinopub'], type__in=SERIES_TYPES
-                    )[:2])
-                    matches = [show for show in matches if title_imdb_id(show) == row['imdb_title_id']
-                               and show.tmdb_id in (None, row['show'])]
-                else:
-                    matches = list(Show.objects.filter(tmdb_id=row['show'], type__in=SERIES_TYPES)[:2])
-                if len(matches) != 1:
-                    skipped += 1
-                    continue
-                credits = row['credits']
-                if not isinstance(row['available'], bool) or any(
-                    not isinstance(c, list) or len(c) != 4 or not isinstance(c[0], int)
-                    or not isinstance(c[1], str) or not isinstance(c[2], str)
-                    or (c[3] is not None and (not isinstance(c[3], int) or c[3] < 0))
-                    for c in credits
-                ):
-                    raise CommandError('Invalid archive record')
-                if not row['available'] and credits:
-                    raise CommandError('Unavailable scan contains credits')
-                if options['apply']:
-                    show = matches[0]
-                    if show.tmdb_id is None:
-                        SeriesTmdbLink.objects.update_or_create(show=show, defaults={
-                            'tmdb_id': row['show'], 'evidence_url': row['tmdb_evidence'],
-                            'title_verified': True
-                        })
-                    if row['available']:
-                        names = {pid: name for pid, name, _, _ in credits}
-                        people = Person.objects.in_bulk(names, field_name='tmdb_id')
-                        Person.objects.bulk_create([
-                            Person(tmdb_id=pid, name=names[pid][:255]) for pid in names.keys() - people.keys()
-                        ], ignore_conflicts=True)
-                        people = Person.objects.in_bulk(names, field_name='tmdb_id')
-                        entries = [(people[pid].pk, role, n) for pid, _, role, n in credits]
-                        replace_series_participation(show, 'tmdb', entries)
+            records = (json.loads(line) for line in stream)
+            next_report = 500
+            while batch := list(islice(records, options['batch'])):
+                rows = []
+                identities = []
+                for row in batch:
+                    if 'identity' in row:
+                        identities.append(row['identity'])
                     else:
-                        SeriesParticipationScan.objects.update_or_create(
-                            show=show, source='tmdb', defaults={'available': False}
-                        )
-                scans += 1
-                if scans % 500 == 0:
+                        validate(row)
+                        rows.append(row)
+                matches = match_batch(rows) if rows else []
+                skipped += len(rows) - len(matches)
+                if options['apply'] and matches:
+                    write_batch(matches)
+                scans += len(matches)
+                if options['apply'] and identities:
+                    people = dict(Person.objects.filter(
+                        tmdb_id__in=[tm for tm, _, _ in identities], series_identity__isnull=True
+                    ).values_list('tmdb_id', 'pk'))
+                    pairs = defaultdict(set)
+                    for tm, kp, evidence in identities:
+                        if tm in people and evidence.startswith('https://'):
+                            pairs[tm].add((kp, evidence))
+                    links += save_pairs([(people[tm], tm) for tm in pairs], pairs, True)
+                if scans >= next_report:
                     self.stdout.write(f'series={scans} skipped={skipped} applied={options["apply"]}')
                     self.stdout.flush()
-        flush_identities()
+                    next_report = (scans // 500 + 1) * 500
         self.stdout.write(f'series={scans} skipped={skipped} new_links={links} applied={options["apply"]}')
