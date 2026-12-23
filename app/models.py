@@ -194,6 +194,12 @@ class Person(BaseModel):
         verbose_name = 'Person'
         verbose_name_plural = 'Persons'
         indexes = [
+            models.Index(fields=["id"], include=["name", "master_person"], name="idx_person_link_lookup"),
+            models.Index(
+                fields=["kinopoisk_person_id", "id"],
+                condition=Q(master_person__isnull=True, kinopoisk_person_id__isnull=False),
+                name="idx_person_root_kp_link",
+            ),
             models.Index(
                 fields=['id'],
                 include=['name', 'tmdb_id', 'master_person'],
@@ -354,6 +360,11 @@ class ShowCrew(BaseModel):
         verbose_name_plural = 'Show Crew Members'
         unique_together = ('show', 'person', 'profession')
         indexes = [
+            models.Index(
+                fields=["show", "canonical_person", "person"],
+                condition=Q(profession__in=["Directing", "Director", "director", "\u0440\u0435\u0436\u0438\u0441\u0441\u0435\u0440", "\u0440\u0435\u0436\u0438\u0441\u0441\u0435\u0440\u044b", "\u0440\u0435\u0436\u0438\u0441\u0441\u0451\u0440", "\u0440\u0435\u0436\u0438\u0441\u0441\u0451\u0440\u044b"]) | Q(en_profession__in=["Directing", "Director", "director", "\u0440\u0435\u0436\u0438\u0441\u0441\u0435\u0440", "\u0440\u0435\u0436\u0438\u0441\u0441\u0435\u0440\u044b", "\u0440\u0435\u0436\u0438\u0441\u0441\u0451\u0440", "\u0440\u0435\u0436\u0438\u0441\u0441\u0451\u0440\u044b"]),
+                name="idx_crew_director_links",
+            ),
             models.Index(
                 fields=['canonical_person'],
                 name='idx_crew_canonical_person',

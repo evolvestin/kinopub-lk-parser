@@ -26,6 +26,7 @@ from app.models import (
     ViewHistory,
 )
 from app.services.imdb_sync import get_latest_imdb_sync_at
+from app.services.person_link_health import PERSON_LINK_HEALTH_CHECKS
 from app.services.metrics import (
     calculate_duplicate_photo_urls_metric,
     calculate_missing_country_meta_metric,
@@ -262,6 +263,7 @@ class Command(LoggableBaseCommand):
             metrics_lines.append(f'⚠️ Ошибка подсчета ошибок: {html_secure(e)}')
 
         strict_data_checks = [
+            *PERSON_LINK_HEALTH_CHECKS,
             ('Нет рейтинга KP', calculate_missing_kp_metric, 'value'),
             ('Нет рейтинга IMDb', calculate_missing_imdb_metric, 'value'),
             ('KinoPub без года', calculate_missing_year_metric, 'value'),
@@ -288,7 +290,7 @@ class Command(LoggableBaseCommand):
                 )
                 fast_metric_errors.append(str(e))
                 has_warnings = True
-                data_checks = []
+                data_checks = PERSON_LINK_HEALTH_CHECKS
             except Exception as e:
                 logger.exception('Could not synchronize fast health metric aggregates.')
                 metrics_lines.append(
@@ -296,7 +298,7 @@ class Command(LoggableBaseCommand):
                 )
                 fast_metric_errors.append(str(e))
                 has_warnings = True
-                data_checks = []
+                data_checks = PERSON_LINK_HEALTH_CHECKS
 
         try:
             with metrics_statement_timeout():
