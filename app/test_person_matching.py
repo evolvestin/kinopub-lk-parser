@@ -186,6 +186,26 @@ class ReviewedDirectorCreditTests(TestCase):
         self.assertEqual(reconcile_source_director_conflicts(data), [])
         self.assertTrue(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
 
+    def test_reconciliation_removes_cross_source_duplicate_credit_with_fresh_evidence(self):
+        self.wrong.kinopoisk_person_id = None
+        self.wrong.tmdb_id = 124
+        self.wrong.kp_photo_url = None
+        self.wrong.save()
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        self.show.tmdb_id = 456
+        self.show.save()
+        data = {self.show.id: {'persons': [{
+            'id': 222, 'name': 'Same', 'profession': 'director',
+            'photo': 'https://example.org/right.jpg',
+        }]}}
+        self.assertEqual(reconcile_source_director_conflicts(data), [])
+        record_tmdb_director_evidence(self.show, 'movie', [{'id': 124, 'job': 'Director'}])
+        self.assertEqual(len(reconcile_source_director_conflicts(data)), 1)
+        self.assertFalse(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+        self.assertTrue(ShowCrew.objects.filter(pk=self.good_credit.pk).exists())
+        self.assertTrue(Person.objects.filter(pk=self.wrong.pk).exists())
+
     def test_reconciliation_uses_fresh_tmdb_evidence_for_alias_group(self):
         self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
         self.wrong.save()

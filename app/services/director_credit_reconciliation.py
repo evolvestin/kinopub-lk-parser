@@ -178,7 +178,8 @@ def find_source_director_conflicts(data_map):
         for entry in entries:
             person = entry.person
             source_less = not (person.kinopoisk_person_id or person.tmdb_id or person.kp_photo_url)
-            if (person.master_person_id or (not source_less and (
+            tmdb_only = bool(person.tmdb_id and not person.kinopoisk_person_id and not person.kp_photo_url)
+            if (person.master_person_id or (not source_less and not tmdb_only and (
                     not person.kinopoisk_person_id or person.kinopoisk_person_id in director_ids
                     or not person.kp_photo_url))):
                 continue
@@ -198,11 +199,12 @@ def find_source_director_conflicts(data_map):
             # A supplied photo must still agree with the local record.
             if photo and correct_photo != photo:
                 continue
-            if (source_less or person.kp_photo_url != correct_photo) and correct.person_id != person.id:
+            if (source_less or tmdb_only or person.kp_photo_url != correct_photo) and correct.person_id != person.id:
                 conflicts.append({
                     'show_id': show_id, 'wrong_credit_id': entry.id,
                     'correct_credit_id': correct.id,
                     'wrong_kp_id': person.kinopoisk_person_id, 'correct_kp_id': source_id,
+                    'tmdb_only': tmdb_only,
                 })
     return conflicts
 
@@ -227,6 +229,7 @@ def reconcile_source_director_conflicts(data_map):
     ids = [c['wrong_credit_id'] for c in conflicts]
     if not ids:
         return []
+    conflict_by_credit = {c['wrong_credit_id']: c for c in conflicts}
     locked = list(ShowCrew.objects.select_for_update().filter(id__in=ids).values_list('id', 'show_id', 'person_id'))
     roots = {person_id for _, _, person_id in locked}
     groups = defaultdict(list)
@@ -246,6 +249,12 @@ def reconcile_source_director_conflicts(data_map):
         tm_ids = {p.tmdb_id for p in group if p.tmdb_id}
         if tm_ids:
             tm_directors = _fresh_tmdb_directors(shows[show_id], data_map[show_id])
+            conflict = conflict_by_credit[credit_id]
+            # Both title sources identify one director under the same name.
+            # Remove the duplicate credit only. Preserve both identity rows.
+            if conflict.get('tmdb_only') and len(group) == 1 and tm_directors is not None and tm_ids <= tm_directors:
+                credits.append((credit_id, show_id))
+                continue
             if tm_directors is None or tm_ids & tm_directors:
                 continue
         elif len(group) > 1:
