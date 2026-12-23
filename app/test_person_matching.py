@@ -192,6 +192,18 @@ class ReviewedDirectorCreditTests(TestCase):
         self.assertFalse(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
         self.assertTrue(ShowCrew.objects.filter(pk=self.good_credit.pk).exists())
 
+    def test_reconciliation_uses_source_id_when_correct_record_has_no_photo(self):
+        self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
+        self.wrong.save()
+        self.right.kp_photo_url = None
+        self.right.save()
+        data = {self.show.id: {'persons': [{
+            'id': 222, 'name': 'Same', 'profession': 'director',
+        }]}}
+        self.assertEqual(len(reconcile_source_director_conflicts(data)), 1)
+        self.assertFalse(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+        self.assertTrue(ShowCrew.objects.filter(pk=self.good_credit.pk).exists())
+
     def test_reconciliation_checks_the_director_role_when_person_is_also_an_actor(self):
         self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
         self.wrong.save()

@@ -84,7 +84,7 @@ def find_source_director_conflicts(data_map):
             # A supplied photo must still agree with the local record.
             if photo and correct_photo != photo:
                 continue
-            if correct_photo and person.kp_photo_url != correct_photo and correct.person_id != person.id:
+            if person.kp_photo_url != correct_photo and correct.person_id != person.id:
                 conflicts.append({
                     'show_id': show_id, 'wrong_credit_id': entry.id,
                     'correct_credit_id': correct.id,
