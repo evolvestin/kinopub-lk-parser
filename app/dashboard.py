@@ -8,6 +8,7 @@ from app.models import SiteMetric
 from app.services.stats_calculator import (
     GLOBAL_STATS_REFRESH_COOLDOWN_KEY,
     GLOBAL_STATS_SNAPSHOT_KEY,
+    _has_legacy_series_ranking,
 )
 
 
@@ -43,7 +44,13 @@ def get_global_stats_snapshot():
 
 def dashboard_callback(context):
     snapshot = get_global_stats_snapshot()
-    context['global_stats_json'] = json.dumps(snapshot.data if snapshot else None)
+    data = snapshot.data if snapshot else None
+    if data and _has_legacy_series_ranking(data):
+        data = dict(data)
+        for category in ('actors', 'directors', 'writers'):
+            if isinstance(data.get(category), dict):
+                data[category] = {**data[category], 'series': []}
+    context['global_stats_json'] = json.dumps(data)
     context['global_stats_extracted_at'] = (
         timezone.localtime(snapshot.updated_at).strftime('%d.%m.%Y %H:%M:%S')
         if snapshot

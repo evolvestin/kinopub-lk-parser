@@ -7,9 +7,20 @@ from app.models import Person, SeriesParticipation, SeriesParticipationScan
 from app.services.credit_roles import credit_role
 
 
+def resolve_job_count(values, total):
+    if len(values) == 1:
+        return values[0]
+    if type(total) is int and total >= 0 and total in values:
+        return total
+    return None
+
+
 @transaction.atomic
 def replace_series_participation(show, source, entries):
     type(show).objects.select_for_update().only('pk').get(pk=show.pk)
+    if source == 'tmdb':
+        SeriesParticipation.objects.filter(show=show, source='tmdb_episode').delete()
+        SeriesParticipationScan.objects.filter(show=show, source='tmdb_episode').delete()
     SeriesParticipation.objects.filter(show=show, source=source).delete()
     SeriesParticipation.objects.bulk_create([
         SeriesParticipation(show=show, source=source, person_id=pid, role=role, episode_count=count)
@@ -44,10 +55,7 @@ def store_tmdb_series_participation(show, payload):
                 n = job.get('episode_count')
                 counts[role].append(n if isinstance(n, int) and n >= 0 else None)
             for role, values in counts.items():
-                known = set(values)
-                count = values[0] if len(values) == 1 else (
-                    total if total is not None and total in known else None
-                )
+                count = resolve_job_count(values, total)
                 raw.append((tid, name, role, count))
     ids = {row[0] for row in raw}
     people = Person.objects.in_bulk(ids, field_name='tmdb_id')

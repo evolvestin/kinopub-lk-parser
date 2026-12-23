@@ -9,6 +9,15 @@ from app.services.stats_calculator import GLOBAL_STATS_SNAPSHOT_KEY
 
 
 class AdminDashboardStatsTests(TestCase):
+    def test_legacy_series_counts_are_hidden_until_refresh(self):
+        stats = {'actors': {'series': [{'name': 'Bella', 'count': 70}], 'others': [{'count': 2}]}}
+        SiteMetric.objects.create(key=GLOBAL_STATS_SNAPSHOT_KEY, data=stats)
+        with patch('app.dashboard.queue_global_stats_refresh', return_value=True):
+            context = dashboard_callback({})
+        displayed = json.loads(context['global_stats_json'])
+        self.assertEqual(displayed['actors']['series'], [])
+        self.assertEqual(displayed['actors']['others'], [{'count': 2}])
+
     def test_dashboard_reads_persisted_snapshot_and_queues_refresh(self):
         stats = {'meta': {'years': [2026]}, 'summary': {'total_views': 3}}
         SiteMetric.objects.create(key=GLOBAL_STATS_SNAPSHOT_KEY, data=stats)

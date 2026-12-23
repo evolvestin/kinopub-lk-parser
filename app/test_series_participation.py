@@ -4,9 +4,11 @@ from pathlib import Path
 
 from django.core.management import call_command
 from django.test import TestCase
+from django.db.models import Value, IntegerField
 
 from app.models import (
     Person, Show, ShowCrew, SeriesParticipation, SeriesParticipationScan, SeriesPersonIdentity, SeriesTmdbLink,
+    ViewHistory,
 )
 from app.services.person_episode_participation import (
     global_episode_participation, person_episode_participation, show_episode_participation,
@@ -43,6 +45,28 @@ class SeriesParticipationTests(TestCase):
                                                           (self.director.pk, 'director', None)])
         self.assertEqual(person_episode_participation([self.actor.pk, self.director.pk])['by_role'], {'actor': 9})
         self.assertNotIn('director', global_episode_participation())
+
+    def test_history_ranking_uses_credited_episodes_not_number_of_views(self):
+        from app.services.stats_calculator import _get_favorites, _has_legacy_series_ranking
+
+        other = Show.objects.create(title='Other', type='Series', tmdb_id=222)
+        outsider = Person.objects.create(name='Outsider')
+        replace_series_participation(self.show, 'tmdb', [
+            (self.actor.pk, 'actor', 9), (self.director.pk, 'director', 2),
+            (self.director.pk, 'writer', 3),
+        ])
+        replace_series_participation(other, 'tmdb', [(outsider.pk, 'actor', 40)])
+        ViewHistory.objects.bulk_create([
+            ViewHistory(show=self.show, season_number=1, episode_number=n) for n in range(1, 71)
+        ])
+        history = ViewHistory.objects.filter(is_checked=True)
+        result = _get_favorites(history, history.annotate(final_duration=Value(0, output_field=IntegerField())))
+        for category, count in [('actors', 9), ('directors', 2), ('writers', 3)]:
+            entry = result[category]['series'][0]
+            self.assertEqual((entry['count'], entry['count_unit']), (count, 'episodes'))
+            self.assertNotEqual(entry['id'], outsider.pk)
+        self.assertFalse(_has_legacy_series_ranking(result))
+        self.assertTrue(_has_legacy_series_ranking({'actors': {'series': [{'count': 70}]}}))
 
     def test_incomplete_payload_preserves_existing_data(self):
         replace_series_participation(self.show, 'tmdb', [(self.actor.pk, 'actor', 9)])

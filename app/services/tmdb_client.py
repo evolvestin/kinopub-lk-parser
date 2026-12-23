@@ -131,6 +131,9 @@ class TMDBClient:
     def get_series_title_evidence(self, tmdb_id):
         return self._get_catalog_json(f'tv/{tmdb_id}', {'append_to_response': 'alternative_titles'})
 
+    def get_series_season(self, tmdb_id, season_number):
+        return self._get_catalog_json(f'tv/{tmdb_id}/season/{season_number}')
+
     def find_tv_by_title_imdb_id(self, imdb_id):
         """Resolve a series title identifier without consulting person identities."""
         headers, params = self._get_headers_and_params()

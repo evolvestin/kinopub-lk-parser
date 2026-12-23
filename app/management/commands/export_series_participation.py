@@ -16,14 +16,16 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--file', required=True)
+        parser.add_argument('--source', choices=('tmdb', 'tmdb_episode'), default='tmdb')
 
     def handle(self, *args, **options):
-        rows = SeriesParticipation.objects.filter(source='tmdb').order_by('show_id').values_list(
+        source = options['source']
+        rows = SeriesParticipation.objects.filter(source=source).order_by('show_id').values_list(
             'show_id', 'person__tmdb_id', 'person__name', 'role', 'episode_count'
         ).iterator(chunk_size=5000)
         groups = iter(groupby(rows, key=lambda row: row[0]))
         current = next(groups, None)
-        scans = SeriesParticipationScan.objects.filter(source='tmdb').filter(
+        scans = SeriesParticipationScan.objects.filter(source=source).filter(
             Q(show__tmdb_id__isnull=False) | Q(show__series_tmdb_link__title_verified=True)
         ).order_by(
             'show_id'
@@ -39,7 +41,8 @@ class Command(BaseCommand):
                 if current and current[0] == sid:
                     credits = [[pid, name, role, n] for _, pid, name, role, n in current[1] if pid]
                     current = next(groups, None)
-                out.write(json.dumps({'show': tmdb or linked_tmdb, 'kinopub': kinopub, 'tmdb_evidence': evidence,
+                out.write(json.dumps({**({'source': source} if source != 'tmdb' else {}),
+                                      'show': tmdb or linked_tmdb, 'kinopub': kinopub, 'tmdb_evidence': evidence,
                                       'kp_id': kp_title_id(kp_url),
                                       'imdb_title_id': title_imdb_id(SimpleNamespace(
                                           imdb_id=imdb_id, imdb_url=imdb_url
@@ -47,10 +50,11 @@ class Command(BaseCommand):
                                       'available': available, 'credits': credits},
                                      ensure_ascii=False) + '\n')
                 count += 1
-            links = SeriesPersonIdentity.objects.order_by('tmdb_person_id').values_list(
-                'tmdb_person__tmdb_id', 'local_person__kinopoisk_person_id', 'evidence_url'
-            )
-            for tmdb, kp, evidence in links.iterator(chunk_size=2000):
-                if tmdb and kp:
-                    out.write(json.dumps({'identity': [tmdb, kp, evidence]}) + '\n')
+            if source == 'tmdb':
+                links = SeriesPersonIdentity.objects.order_by('tmdb_person_id').values_list(
+                    'tmdb_person__tmdb_id', 'local_person__kinopoisk_person_id', 'evidence_url'
+                )
+                for tmdb, kp, evidence in links.iterator(chunk_size=2000):
+                    if tmdb and kp:
+                        out.write(json.dumps({'identity': [tmdb, kp, evidence]}) + '\n')
         self.stdout.write(f'Exported {count} series scans')

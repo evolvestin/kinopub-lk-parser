@@ -58,7 +58,7 @@ def match_batch(rows):
 
 
 @transaction.atomic
-def write_batch(matches):
+def write_batch(matches, source='tmdb'):
     ids = [show.pk for show, _ in matches]
     list(Show.objects.select_for_update().filter(pk__in=ids).order_by('pk').values_list('pk', flat=True))
     names = {pid: name[:255] for _, row in matches for pid, name, _, _ in row['credits']}
@@ -77,14 +77,18 @@ def write_batch(matches):
     ], ignore_conflicts=True, batch_size=1000)
     people.update(lookup(missing))
     available_ids = [show.pk for show, row in matches if row['available']]
-    SeriesParticipation.objects.filter(show_id__in=available_ids, source='tmdb').delete()
+    if source == 'tmdb':
+        SeriesParticipation.objects.filter(show_id__in=available_ids, source='tmdb_episode').delete()
+        SeriesParticipationScan.objects.filter(show_id__in=available_ids, source='tmdb_episode').delete()
+    replace_ids = available_ids if source == 'tmdb' else ids
+    SeriesParticipation.objects.filter(show_id__in=replace_ids, source=source).delete()
     SeriesParticipation.objects.bulk_create([
-        SeriesParticipation(show_id=show.pk, source='tmdb', person_id=people[pid],
+        SeriesParticipation(show_id=show.pk, source=source, person_id=people[pid],
                             role=role, episode_count=count)
         for show, row in matches for pid, _, role, count in row['credits']
     ], batch_size=1000)
     SeriesParticipationScan.objects.bulk_create([
-        SeriesParticipationScan(show_id=show.pk, source='tmdb', available=row['available'])
+        SeriesParticipationScan(show_id=show.pk, source=source, available=row['available'])
         for show, row in matches
     ], update_conflicts=True, update_fields=['available', 'fetched_at'],
        unique_fields=['show', 'source'], batch_size=1000)
@@ -101,6 +105,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--file', required=True, help='Gzip archive path, or - for stdin')
+        parser.add_argument('--source', choices=('tmdb', 'tmdb_episode'), default='tmdb')
         parser.add_argument('--batch', type=int, default=200)
         parser.add_argument('--resume', action='store_true', help='Keep previously imported scans')
         mode = parser.add_mutually_exclusive_group(required=True)
@@ -121,21 +126,25 @@ class Command(BaseCommand):
                 identities = []
                 for row in batch:
                     if 'identity' in row:
+                        if options['source'] != 'tmdb':
+                            raise CommandError('Unexpected identity record')
                         identities.append(row['identity'])
                     else:
+                        if row.get('source', 'tmdb') != options['source']:
+                            raise CommandError('Archive source does not match --source')
                         validate(row)
                         rows.append(row)
                 matches = match_batch(rows) if rows else []
                 skipped += len(rows) - len(matches)
                 if options['resume'] and matches:
                     done = set(SeriesParticipationScan.objects.filter(
-                        source='tmdb', show_id__in=[show.pk for show, _ in matches]
+                        source=options['source'], show_id__in=[show.pk for show, _ in matches]
                     ).values_list('show_id', flat=True))
                     pending = [(show, row) for show, row in matches if show.pk not in done]
                 else:
                     pending = matches
                 if options['apply'] and pending:
-                    write_batch(pending)
+                    write_batch(pending, options['source'])
                 scans += len(matches)
                 if options['apply'] and identities:
                     people = dict(Person.objects.filter(

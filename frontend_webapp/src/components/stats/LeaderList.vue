@@ -32,10 +32,13 @@
             <div class="li-sub" v-if="item.sub">{{ item.sub }}</div>
           </div>
         </div>
-        <span class="li-r" style="color: var(--info)">{{ item.count }} {{ plural(item.count, unitForms) }}</span>
+        <span class="li-r" style="color: var(--info)">{{ item.count }} {{ item.count_unit === 'episodes' ? 'эп.' : plural(item.count, unitForms) }}</span>
       </div>
     </div>
     <div v-else class="empty" style="padding: 20px 0;"><div class="icon" v-html="icons.dash"></div>Нет данных</div>
+    <div v-if="currentItems[0]?.count_unit === 'episodes'" class="li-sub">
+      Подтверждённые эпизоды участия в сериалах из истории
+    </div>
   </div>
 </template>
 
@@ -60,6 +63,10 @@ const activeTab = ref('series')
 const currentItems = computed(() => props.data[activeTab.value] || [])
 
 const openItemHistory = (item, index) => {
+    if (item.count_unit === 'episodes') {
+        uiStore.openLayer('person', item.id)
+        return
+    }
     uiStore.openLayer('history', 'filter', {
         key: `${props.category}_${activeTab.value}`,
         idx: index,

@@ -488,6 +488,11 @@ if ENVIRONMENT == 'PROD':
                 'schedule': crontab(minute=35),
                 'options': {'queue': 'metrics', 'expires': 1800},
             },
+            'repair_series_episode_crew': {
+                'task': 'app.tasks.repair_series_episode_crew_task',
+                'schedule': crontab(minute=42),
+                'options': {'queue': 'metrics', 'expires': 1800},
+            },
             'link_series_person_identities': {
                 'task': 'app.tasks.link_series_person_identities_task',
                 'schedule': crontab(minute=50),

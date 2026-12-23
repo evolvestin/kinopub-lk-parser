@@ -31,6 +31,7 @@ from django.utils import timezone
 from app.models import (
     CasinoSpin,
     Person,
+    Show,
     ShowDuration,
     UserRating,
     ViewHistory,
@@ -54,6 +55,14 @@ from shared.formatters import format_duration, format_precision_date
 from shared.media import build_poster_url
 
 logger = logging.getLogger(__name__)
+
+
+def _has_legacy_series_ranking(payload):
+    return any(
+        item.get('count_unit') != 'episodes'
+        for category in ('actors', 'directors', 'writers')
+        for item in (payload.get(category) or {}).get('series', [])
+    )
 
 
 def _stats_aggregate_identity(user, scope, year):
@@ -139,7 +148,7 @@ def load_user_stats_aggregate_periods(user, periods):
     for year in normalized:
         row = rows_by_year.get(year)
         key = 'all' if year is None else str(year)
-        if row is None or not row['ready'] or row['dirty']:
+        if row is None or not row['ready'] or row['dirty'] or _has_legacy_series_ranking(row['aggregates']):
             queue_user_stats_aggregate_refresh(
                 user.id, UserStatsAggregate.SCOPE_PERSONAL, year
             )
@@ -193,6 +202,9 @@ def _get_stats_aggregate_response(user, scope, year, force=False):
     if not snapshot.ready:
         if not force:
             queue_user_stats_aggregate_refresh(user.id, scope, year)
+        return None, snapshot.dirty_version, False
+    if not force and _has_legacy_series_ranking(snapshot.aggregates):
+        queue_user_stats_aggregate_refresh(user.id, scope, year)
         return None, snapshot.dirty_version, False
     if snapshot.dirty and not force:
         queue_user_stats_aggregate_refresh(user.id, scope, year)
@@ -367,7 +379,31 @@ def _get_favorites(base_qs, dur_qs):
             }
         )
 
+    from app.services.person_episode_participation import global_episode_participation
+
+    series_tops = global_episode_participation(history=base_qs, roles=('actor', 'director', 'writer'))
+    series_show_ids = {
+        sid for people in series_tops.values() for person in people for sid in person['show_ids']
+    }
+    series_titles = {
+        sid: original or title
+        for sid, title, original in Show.objects.filter(pk__in=series_show_ids)
+        .values_list('pk', 'title', 'original_title')
+    }
+
     def get_person_top(professions, limit=5, mode='series'):
+        if mode == 'series':
+            role = {tuple(ACTOR_ROLES): 'actor', tuple(DIRECTOR_ROLES): 'director',
+                    tuple(WRITER_ROLES): 'writer'}[tuple(professions)]
+            result = []
+            for person in series_tops.get(role, [])[:limit]:
+                ids = person['show_ids']
+                titles = ', '.join(sorted({series_titles[sid] for sid in ids if sid in series_titles}))
+                result.append({
+                    **person, 'count': person['episodes'], 'count_unit': 'episodes',
+                    'sub': titles[:80] + ('...' if len(titles) > 80 else ''),
+                })
+            return result
         role_cond = Q(show__showcrew__profession__in=professions) | Q(
             show__showcrew__en_profession__in=professions
         )
@@ -755,18 +791,10 @@ def generate_user_stats(user, year=None, force=False, allow_pending=False):
     if snapshot_payload is not None:
         return snapshot_payload
 
-    cache_key = f'user_stats_v7:{user.id}:{year or "all"}'
+    cache_key = f'user_stats_v8:{user.id}:{year or "all"}'
     cached = cache.get(cache_key)
     if cached and not force:
         return cached
-    if not has_snapshot and not force:
-        legacy_payload = cache.get(f'user_stats_v6:{user.id}:{year or "all"}')
-        if legacy_payload is not None:
-            _save_stats_aggregate(
-                user, UserStatsAggregate.SCOPE_PERSONAL, year, legacy_payload, snapshot_version
-            )
-            cache.set(cache_key, legacy_payload, timeout=60 if settings.DEBUG else 3600)
-            return legacy_payload
     if not has_snapshot and not force and allow_pending:
         queue_user_stats_aggregate_refresh(
             user.id, UserStatsAggregate.SCOPE_PERSONAL, year
@@ -1082,18 +1110,10 @@ def generate_group_stats(user, year=None, force=False, allow_pending=False):
     if snapshot_payload is not None:
         return snapshot_payload
 
-    cache_key = f'group_stats_v7:{user.id}:{year or "all"}'
+    cache_key = f'group_stats_v8:{user.id}:{year or "all"}'
     cached = cache.get(cache_key)
     if cached and not force:
         return cached
-    if not has_snapshot and not force:
-        legacy_payload = cache.get(f'group_stats_v6:{user.id}:{year or "all"}')
-        if legacy_payload is not None:
-            _save_stats_aggregate(
-                user, UserStatsAggregate.SCOPE_GROUP, year, legacy_payload, snapshot_version
-            )
-            cache.set(cache_key, legacy_payload, timeout=60 if settings.DEBUG else 3600)
-            return legacy_payload
     if not has_snapshot and not force and allow_pending:
         queue_user_stats_aggregate_refresh(user.id, UserStatsAggregate.SCOPE_GROUP, year)
         return {'pending': True}
@@ -1225,7 +1245,7 @@ GLOBAL_STATS_REFRESH_COOLDOWN_KEY = 'admin_global_stats_refresh_cooldown_v1'
 
 
 def generate_global_stats(year=None, force=False):
-    cache_key = f'global_stats_v2:{year or "all"}'
+    cache_key = f'global_stats_v3:{year or "all"}'
     if not force:
         cached = cache.get(cache_key)
         if cached:
