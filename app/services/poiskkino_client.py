@@ -26,6 +26,7 @@ class PoiskkinoClient:
         'genres',
         'countries',
         'persons',
+        'externalId',
         'poster',
         'type',
         'status',

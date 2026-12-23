@@ -15,11 +15,12 @@ DIRECTOR_NAMES = {'режиссер', 'режиссёр', 'режиссеры', 
 TMDB_EVIDENCE_MAX_AGE = timedelta(days=30)
 
 
-def record_tmdb_director_evidence(show, media_type, crew):
+def record_tmdb_director_evidence(show, media_type, crew, *, linked_tmdb_id=None, kp_movie_id=None):
     """Store the complete director list from the title response already fetched."""
-    if media_type not in {'movie', 'tv'} or not show.tmdb_id:
+    title_id = show.tmdb_id or _source_id(linked_tmdb_id)
+    if media_type not in {'movie', 'tv'} or not title_id or (not show.tmdb_id and not _source_id(kp_movie_id)):
         return
-    target = Show.objects.filter(pk=show.pk, tmdb_id=show.tmdb_id)
+    target = Show.objects.filter(pk=show.pk, tmdb_id=show.tmdb_id, type=show.type)
     if not isinstance(crew, list) or any(not isinstance(row, dict) for row in crew):
         target.update(tmdb_director_evidence=None)
         return
@@ -28,18 +29,28 @@ def record_tmdb_director_evidence(show, media_type, crew):
         target.update(tmdb_director_evidence=None)
         return
     evidence = {
-        'show_id': show.tmdb_id, 'show_type': show.type, 'media_type': media_type,
+        'show_id': title_id, 'show_type': show.type, 'media_type': media_type,
+        'kp_movie_id': _source_id(kp_movie_id) if not show.tmdb_id else None,
         'director_ids': sorted({_source_id(row['id']) for row in directors}),
         'fetched_at': timezone.now().isoformat(),
     }
     target.update(tmdb_director_evidence=evidence)
 
 
-def _fresh_tmdb_directors(show):
+def _fresh_tmdb_directors(show, source_item):
     evidence = show.tmdb_director_evidence
-    if (not isinstance(evidence, dict) or not show.tmdb_id
-            or evidence.get('show_id') != show.tmdb_id or evidence.get('show_type') != show.type):
+    if not isinstance(evidence, dict) or evidence.get('show_type') != show.type:
         return None
+    if show.tmdb_id:
+        if evidence.get('show_id') != show.tmdb_id:
+            return None
+    else:
+        external = source_item.get('externalId') or {}
+        if (not isinstance(external, dict) or not _source_id(source_item.get('id'))
+                or evidence.get('kp_movie_id') != _source_id(source_item.get('id'))
+                or not _source_id(external.get('tmdb'))
+                or evidence.get('show_id') != _source_id(external.get('tmdb'))):
+            return None
     stamp = evidence.get('fetched_at')
     try:
         fetched = parse_datetime(stamp) if isinstance(stamp, str) else None
@@ -53,6 +64,63 @@ def _fresh_tmdb_directors(show):
     if any(not _source_id(i) for i in ids):
         return None
     return {_source_id(i) for i in ids}
+
+
+def refresh_linked_tmdb_director_evidence(data_map):
+    """Fetch TMDB titles only for existing director conflicts lacking fresh evidence.
+
+    The Poiskkino movie response supplies the cross-reference. No additional
+    Poiskkino requests are made.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import local
+    from app.services.tmdb_client import TMDBClient, create_tmdb_session, SafeTMDBRequestError
+
+    conflicts = find_source_director_conflicts(data_map)
+    if not conflicts:
+        return
+    roots = set(ShowCrew.objects.filter(
+        id__in=[c['wrong_credit_id'] for c in conflicts]
+    ).values_list('person_id', flat=True))
+    with_tmdb = set(Person.objects.filter(
+        Q(id__in=roots) | Q(master_person_id__in=roots), tmdb_id__isnull=False,
+    ).values_list('id', 'master_person_id'))
+    tm_roots = {master or pid for pid, master in with_tmdb}
+    show_ids = set(ShowCrew.objects.filter(
+        id__in=[c['wrong_credit_id'] for c in conflicts], person_id__in=tm_roots,
+    ).values_list('show_id', flat=True))
+    jobs = []
+    for show in Show.objects.filter(id__in=show_ids):
+        item = data_map[show.id]
+        external = item.get('externalId') or {}
+        linked = _source_id(external.get('tmdb')) if isinstance(external, dict) else None
+        if show.tmdb_id and linked and show.tmdb_id != linked:
+            continue
+        title_id = show.tmdb_id or linked
+        if not title_id or _fresh_tmdb_directors(show, item) is not None:
+            continue
+        media = 'tv' if 'series' in show.type.lower() or show.type == 'TV Show' else 'movie'
+        jobs.append((show, media, title_id, item.get('id')))
+    if not jobs:
+        return
+    thread = local()
+
+    def fetch(job):
+        show, media, title_id, kp_id = job
+        if not hasattr(thread, 'client'):
+            thread.client = TMDBClient(session=create_tmdb_session())
+        try:
+            detail = thread.client.get_details(title_id, media)
+            if detail and detail.get('id') == title_id and isinstance(detail.get('credits'), dict):
+                return job, detail['credits'].get('crew')
+        except SafeTMDBRequestError:
+            pass
+        return job, None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(fetch, jobs))
+    for (show, media, title_id, kp_id), crew in results:
+        record_tmdb_director_evidence(show, media, crew, linked_tmdb_id=title_id, kp_movie_id=kp_id)
 
 
 def _source_id(value):
@@ -175,7 +243,7 @@ def reconcile_source_director_conflicts(data_map):
             continue
         tm_ids = {p.tmdb_id for p in group if p.tmdb_id}
         if tm_ids:
-            tm_directors = _fresh_tmdb_directors(shows[show_id])
+            tm_directors = _fresh_tmdb_directors(shows[show_id], data_map[show_id])
             if tm_directors is None or tm_ids & tm_directors:
                 continue
         elif len(group) > 1:

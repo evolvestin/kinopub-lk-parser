@@ -225,6 +225,24 @@ class ReviewedDirectorCreditTests(TestCase):
         ]}}
         self.assertEqual(reconcile_source_director_conflicts(data), [])
 
+    def test_linked_tmdb_evidence_requires_current_poiskkino_cross_reference(self):
+        self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
+        self.wrong.tmdb_id = 124
+        self.wrong.save()
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        record_tmdb_director_evidence(
+            self.show, 'movie', [{'id': 999, 'job': 'Director'}],
+            linked_tmdb_id=456, kp_movie_id=789,
+        )
+        data = {self.show.id: {'id': 789, 'externalId': {'tmdb': 457}, 'persons': [{
+            'id': 222, 'name': 'Same', 'profession': 'director',
+            'photo': 'https://example.org/right.jpg',
+        }]}}
+        self.assertEqual(reconcile_source_director_conflicts(data), [])
+        data[self.show.id]['externalId']['tmdb'] = 456
+        self.assertEqual(len(reconcile_source_director_conflicts(data)), 1)
+
     def test_reconciliation_preserves_credit_with_aliases(self):
         self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
         self.wrong.save()

@@ -8,7 +8,9 @@ from django.utils import timezone
 
 from app.management.base import LoggableBaseCommand
 from app.models import Country, ExternalRating, Genre, Person, Show, ShowCrew, ShowPoster
-from app.services.director_credit_reconciliation import reconcile_source_director_conflicts
+from app.services.director_credit_reconciliation import (
+    reconcile_source_director_conflicts, refresh_linked_tmdb_director_evidence,
+)
 from app.services.metrics import invalidate_duplicate_photo_urls_cache
 from app.services.person_matching import _normalized_field, normalize_person_name
 from app.services.poiskkino_client import PoiskkinoClient
@@ -161,6 +163,11 @@ class Command(LoggableBaseCommand):
                 if kp_id in kp_mapping
             }
             checked_without_response = checked_show_ids - response_show_ids
+
+            # Resolve only conflicting titles before opening the write transaction.
+            refresh_linked_tmdb_director_evidence({
+                kp_mapping[kp_id]: item for kp_id, item in unique_items.items() if kp_id in kp_mapping
+            })
 
             def persist_batch():
                 with transaction.atomic():
