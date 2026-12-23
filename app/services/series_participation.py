@@ -1,10 +1,31 @@
 """Source-reported series participation, counted independently of viewing history."""
 
 from collections import defaultdict
+import hashlib
+import json
 from django.db import transaction
+from django.utils import timezone
 
 from app.models import Person, SeriesParticipation, SeriesParticipationScan
 from app.services.credit_roles import credit_role
+
+
+def tmdb_credit_fingerprint(payload):
+    """Ignore ordering and presentation fields in TMDB credit responses."""
+    if not isinstance(payload, dict) or not all(isinstance(payload.get(k), list) for k in ('cast', 'crew')):
+        return ''
+    rows = []
+    for kind in ('cast', 'crew'):
+        for person in payload[kind]:
+            if not isinstance(person, dict):
+                return ''
+            jobs = person.get('jobs', []) if kind == 'crew' else []
+            if not isinstance(jobs, list) or any(not isinstance(job, dict) for job in jobs):
+                return ''
+            rows.append((kind, person.get('id'), person.get('total_episode_count'),
+                         sorted((json.dumps([j.get('job'), j.get('episode_count')], sort_keys=True)
+                                 for j in jobs))))
+    return hashlib.sha256(json.dumps(sorted(json.dumps(row, sort_keys=True) for row in rows)).encode()).hexdigest()
 
 
 def resolve_job_count(values, total):
@@ -73,5 +94,20 @@ def store_tmdb_series_participation(show, payload):
         (pid, role, values[0] if len(set(values)) == 1 else None)
         for (pid, role), values in grouped.items()
     ]
-    replace_series_participation(show, 'tmdb', entries)
+    fingerprint = tmdb_credit_fingerprint(payload)
+    with transaction.atomic():
+        type(show).objects.select_for_update().only('pk').get(pk=show.pk)
+        scan = SeriesParticipationScan.objects.filter(show=show, source='tmdb').first()
+        if fingerprint and scan and scan.fingerprint == fingerprint and scan.available:
+            SeriesParticipationScan.objects.filter(pk=scan.pk).update(fetched_at=timezone.now())
+            return True
+        if fingerprint and scan and not scan.fingerprint and scan.available:
+            previous = set(SeriesParticipation.objects.filter(show=show, source='tmdb')
+                           .values_list('person_id', 'role', 'episode_count'))
+            if previous == set(entries):
+                SeriesParticipationScan.objects.filter(pk=scan.pk).update(
+                    fingerprint=fingerprint, fetched_at=timezone.now())
+                return True
+        replace_series_participation(show, 'tmdb', entries)
+        SeriesParticipationScan.objects.filter(show=show, source='tmdb').update(fingerprint=fingerprint)
     return True

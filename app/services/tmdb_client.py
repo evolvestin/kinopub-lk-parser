@@ -134,6 +134,9 @@ class TMDBClient:
     def get_series_season(self, tmdb_id, season_number):
         return self._get_catalog_json(f'tv/{tmdb_id}/season/{season_number}')
 
+    def get_series_episode(self, tmdb_id, season_number, episode_number):
+        return self._get_catalog_json(f'tv/{tmdb_id}/season/{season_number}/episode/{episode_number}')
+
     def find_tv_by_title_imdb_id(self, imdb_id):
         """Resolve a series title identifier without consulting person identities."""
         headers, params = self._get_headers_and_params()

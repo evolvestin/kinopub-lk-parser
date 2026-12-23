@@ -148,13 +148,14 @@ def load_user_stats_aggregate_periods(user, periods):
     for year in normalized:
         row = rows_by_year.get(year)
         key = 'all' if year is None else str(year)
-        if row is None or not row['ready'] or row['dirty'] or _has_legacy_series_ranking(row['aggregates']):
+        if row is None or not row['ready'] or row['dirty']:
             queue_user_stats_aggregate_refresh(
                 user.id, UserStatsAggregate.SCOPE_PERSONAL, year
             )
             pending.append(key)
             continue
-        result[key] = _join_user_stats_materialization(row['aggregates'], row['details'])
+        aggregates = _upgrade_series_rankings(row['aggregates'], user, UserStatsAggregate.SCOPE_PERSONAL, year)
+        result[key] = _join_user_stats_materialization(aggregates, row['details'])
     return result, pending
 
 
@@ -203,15 +204,17 @@ def _get_stats_aggregate_response(user, scope, year, force=False):
         if not force:
             queue_user_stats_aggregate_refresh(user.id, scope, year)
         return None, snapshot.dirty_version, False
-    if not force and _has_legacy_series_ranking(snapshot.aggregates):
-        queue_user_stats_aggregate_refresh(user.id, scope, year)
-        return None, snapshot.dirty_version, False
     if snapshot.dirty and not force:
         queue_user_stats_aggregate_refresh(user.id, scope, year)
     if force:
         return None, snapshot.dirty_version, True
+    aggregates = _upgrade_series_rankings(snapshot.aggregates, user, scope, year)
+    if aggregates is not snapshot.aggregates:
+        UserStatsAggregate.objects.filter(
+            pk=snapshot.pk, dirty_version=snapshot.dirty_version, generated_at=snapshot.generated_at
+        ).update(aggregates=aggregates)
     return (
-        _join_user_stats_materialization(snapshot.aggregates, snapshot.details),
+        _join_user_stats_materialization(aggregates, snapshot.details),
         snapshot.dirty_version,
         True,
     )
@@ -342,6 +345,40 @@ def _poster_url(show, size='small'):
     return build_poster_url(show.kinopub_id, show.tmdb_poster_path, size)
 
 
+def _series_rankings(base_qs):
+    from app.services.person_episode_participation import global_episode_participation
+
+    tops = global_episode_participation(history=base_qs, roles=('actor', 'director', 'writer'))
+    ids = {sid for people in tops.values() for person in people for sid in person['show_ids']}
+    titles = {sid: original or title for sid, title, original in Show.objects.filter(pk__in=ids)
+              .values_list('pk', 'title', 'original_title')}
+    result = {}
+    for role, people in tops.items():
+        result[role] = []
+        for person in people:
+            names = ', '.join(sorted({titles[sid] for sid in person['show_ids'] if sid in titles}))
+            result[role].append({**person, 'count': person['episodes'], 'count_unit': 'episodes',
+                                 'sub': names[:80] + ('...' if len(names) > 80 else '')})
+    return result
+
+
+def _upgrade_series_rankings(payload, user, scope, year):
+    if not _has_legacy_series_ranking(payload):
+        return payload
+    if scope == UserStatsAggregate.SCOPE_GROUP:
+        group = ViewUserGroup.objects.filter(users=user).first()
+        history = ViewHistory.objects.filter(users__in=group.users.all(), is_checked=True) if group else None
+    else:
+        history = ViewHistory.objects.filter(users=user, is_checked=True)
+    if year and history is not None:
+        history = history.filter(view_date__year=year)
+    rankings = _series_rankings(history) if history is not None else {}
+    result = dict(payload)
+    for category, role in (('actors', 'actor'), ('directors', 'director'), ('writers', 'writer')):
+        result[category] = {**(result.get(category) or {}), 'series': rankings.get(role, [])}
+    return result
+
+
 def _get_favorites(base_qs, dur_qs):
     genres_raw = base_qs.filter(show__genres__isnull=False).values('show__genres__name', 'show_id')
 
@@ -379,31 +416,13 @@ def _get_favorites(base_qs, dur_qs):
             }
         )
 
-    from app.services.person_episode_participation import global_episode_participation
-
-    series_tops = global_episode_participation(history=base_qs, roles=('actor', 'director', 'writer'))
-    series_show_ids = {
-        sid for people in series_tops.values() for person in people for sid in person['show_ids']
-    }
-    series_titles = {
-        sid: original or title
-        for sid, title, original in Show.objects.filter(pk__in=series_show_ids)
-        .values_list('pk', 'title', 'original_title')
-    }
+    series_tops = _series_rankings(base_qs)
 
     def get_person_top(professions, limit=5, mode='series'):
         if mode == 'series':
             role = {tuple(ACTOR_ROLES): 'actor', tuple(DIRECTOR_ROLES): 'director',
                     tuple(WRITER_ROLES): 'writer'}[tuple(professions)]
-            result = []
-            for person in series_tops.get(role, [])[:limit]:
-                ids = person['show_ids']
-                titles = ', '.join(sorted({series_titles[sid] for sid in ids if sid in series_titles}))
-                result.append({
-                    **person, 'count': person['episodes'], 'count_unit': 'episodes',
-                    'sub': titles[:80] + ('...' if len(titles) > 80 else ''),
-                })
-            return result
+            return series_tops.get(role, [])[:limit]
         role_cond = Q(show__showcrew__profession__in=professions) | Q(
             show__showcrew__en_profession__in=professions
         )

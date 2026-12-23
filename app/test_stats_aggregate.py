@@ -17,6 +17,28 @@ class UserStatsAggregateTests(TestCase):
         cache.clear()
         self.user = ViewUser.objects.create(telegram_id=987654321, name='Stats user')
 
+    def test_legacy_series_ranking_is_upgraded_without_full_background_build(self):
+        from app.services.series_participation import replace_series_participation
+
+        show = Show.objects.create(title='Series', type='Series', tmdb_id=123)
+        person = Person.objects.create(name='Actor', tmdb_id=456)
+        replace_series_participation(show, 'tmdb', [(person.pk, 'actor', 9)])
+        history = ViewHistory.objects.create(show=show, view_date=date(2026, 1, 1))
+        history.users.add(self.user)
+        snapshot, _ = UserStatsAggregate.objects.update_or_create(
+            user=self.user, scope='personal', year=2026, defaults={
+                'ready': True, 'dirty': False,
+                'aggregates': {'actors': {'series': [{'id': person.pk, 'count': 70}]}, 'summary': {'total_views': 70}},
+            },
+        )
+        with patch('celery.current_app.send_task') as send_task:
+            result = generate_user_stats(self.user, year=2026, allow_pending=True)
+        self.assertEqual(result['actors']['series'][0]['count'], 9)
+        self.assertEqual(result['summary']['total_views'], 70)
+        send_task.assert_not_called()
+        snapshot.refresh_from_db()
+        self.assertEqual(snapshot.aggregates['actors']['series'][0]['count_unit'], 'episodes')
+
     def test_director_aliases_do_not_repeat_show_ids(self):
         show = Show.objects.create(title='Film', original_title='Film', type='Movie')
         master = Person.objects.create(name='Director')

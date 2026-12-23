@@ -934,6 +934,8 @@ class SeriesParticipationScan(models.Model):
     source = models.CharField(max_length=30)
     available = models.BooleanField(default=True)
     fetched_at = models.DateTimeField(auto_now=True)
+    fingerprint = models.CharField(max_length=64, blank=True, default='')
+    episode_data = models.JSONField(default=dict, blank=True)
 
     class Meta:
         constraints = [

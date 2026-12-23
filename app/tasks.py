@@ -975,14 +975,6 @@ def sync_series_participation_task():
     return sync_tmdb_series_participation(limit=100, workers=1)
 
 
-@shared_task(time_limit=1800, soft_time_limit=1700)
-@single_instance_task(lock_name='repair_series_episode_crew', timeout=1800)
-def repair_series_episode_crew_task():
-    from app.management.commands.repair_series_episode_crew import repair_batch
-
-    return repair_batch(limit=10, apply=True)
-
-
 @shared_task(time_limit=300, soft_time_limit=270)
 @single_instance_task(lock_name='series_identity_lookup', timeout=300)
 def link_series_person_identities_task():

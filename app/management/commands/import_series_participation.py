@@ -90,7 +90,7 @@ def write_batch(matches, source='tmdb'):
     SeriesParticipationScan.objects.bulk_create([
         SeriesParticipationScan(show_id=show.pk, source=source, available=row['available'])
         for show, row in matches
-    ], update_conflicts=True, update_fields=['available', 'fetched_at'],
+    ], update_conflicts=True, update_fields=['available', 'fetched_at', 'fingerprint', 'episode_data'],
        unique_fields=['show', 'source'], batch_size=1000)
     SeriesTmdbLink.objects.bulk_create([
         SeriesTmdbLink(show_id=show.pk, tmdb_id=row['show'], evidence_url=row['tmdb_evidence'],
