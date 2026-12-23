@@ -62,15 +62,24 @@ def write_batch(matches):
     ids = [show.pk for show, _ in matches]
     list(Show.objects.select_for_update().filter(pk__in=ids).order_by('pk').values_list('pk', flat=True))
     names = {pid: name[:255] for _, row in matches for pid, name, _, _ in row['credits']}
-    people = Person.objects.in_bulk(names, field_name='tmdb_id')
+    def lookup(ids):
+        ids = sorted(ids)
+        result = {}
+        for start in range(0, len(ids), 1000):
+            result.update(Person.objects.filter(tmdb_id__in=ids[start:start + 1000])
+                          .values_list('tmdb_id', 'pk'))
+        return result
+
+    people = lookup(names)
+    missing = names.keys() - people.keys()
     Person.objects.bulk_create([
-        Person(tmdb_id=pid, name=names[pid]) for pid in names.keys() - people.keys()
+        Person(tmdb_id=pid, name=names[pid]) for pid in sorted(missing)
     ], ignore_conflicts=True, batch_size=1000)
-    people = Person.objects.in_bulk(names, field_name='tmdb_id')
+    people.update(lookup(missing))
     available_ids = [show.pk for show, row in matches if row['available']]
     SeriesParticipation.objects.filter(show_id__in=available_ids, source='tmdb').delete()
     SeriesParticipation.objects.bulk_create([
-        SeriesParticipation(show_id=show.pk, source='tmdb', person_id=people[pid].pk,
+        SeriesParticipation(show_id=show.pk, source='tmdb', person_id=people[pid],
                             role=role, episode_count=count)
         for show, row in matches for pid, _, role, count in row['credits']
     ], batch_size=1000)
@@ -93,6 +102,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--file', required=True, help='Gzip archive path, or - for stdin')
         parser.add_argument('--batch', type=int, default=200)
+        parser.add_argument('--resume', action='store_true', help='Keep previously imported scans')
         mode = parser.add_mutually_exclusive_group(required=True)
         mode.add_argument('--dry-run', action='store_true')
         mode.add_argument('--apply', action='store_true')
@@ -117,8 +127,15 @@ class Command(BaseCommand):
                         rows.append(row)
                 matches = match_batch(rows) if rows else []
                 skipped += len(rows) - len(matches)
-                if options['apply'] and matches:
-                    write_batch(matches)
+                if options['resume'] and matches:
+                    done = set(SeriesParticipationScan.objects.filter(
+                        source='tmdb', show_id__in=[show.pk for show, _ in matches]
+                    ).values_list('show_id', flat=True))
+                    pending = [(show, row) for show, row in matches if show.pk not in done]
+                else:
+                    pending = matches
+                if options['apply'] and pending:
+                    write_batch(pending)
                 scans += len(matches)
                 if options['apply'] and identities:
                     people = dict(Person.objects.filter(
