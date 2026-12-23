@@ -157,6 +157,22 @@ class ReviewedDirectorCreditTests(TestCase):
         self.assertTrue(ShowCrew.objects.filter(pk=self.good_credit.pk).exists())
         self.assertEqual(reconcile_source_director_conflicts(data), [])
 
+    def test_reconciliation_removes_source_less_duplicate_only_with_unique_source(self):
+        self.wrong.kinopoisk_person_id = None
+        self.wrong.save()
+        self.right.kp_photo_url = 'https://example.org/right.jpg'
+        self.right.save()
+        director = {
+            'id': 222, 'name': 'Same', 'profession': 'director',
+            'photo': 'https://example.org/right.jpg',
+        }
+        data = {self.show.id: {'persons': [director, dict(director, id=333)]}}
+        self.assertEqual(reconcile_source_director_conflicts(data), [])
+        data[self.show.id]['persons'] = [director]
+        self.assertEqual(len(reconcile_source_director_conflicts(data)), 1)
+        self.assertFalse(ShowCrew.objects.filter(pk=self.bad_credit.pk).exists())
+        self.assertTrue(ShowCrew.objects.filter(pk=self.good_credit.pk).exists())
+
     def test_reconciliation_preserves_other_provider_credit(self):
         self.wrong.kp_photo_url = 'https://example.org/wrong.jpg'
         self.wrong.tmdb_id = 123

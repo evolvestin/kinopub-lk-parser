@@ -177,8 +177,10 @@ def find_source_director_conflicts(data_map):
                 confirmed[p.kinopoisk_person_id][p.id] = e
         for entry in entries:
             person = entry.person
-            if (not person.kinopoisk_person_id or person.kinopoisk_person_id in director_ids
-                    or not person.kp_photo_url or person.master_person_id):
+            source_less = not (person.kinopoisk_person_id or person.tmdb_id or person.kp_photo_url)
+            if (person.master_person_id or (not source_less and (
+                    not person.kinopoisk_person_id or person.kinopoisk_person_id in director_ids
+                    or not person.kp_photo_url))):
                 continue
             names = {normalize_person_name(n) for n in (person.name, person.en_name)} - {''}
             if any(len(source_directors.get(n, ())) > 1 for n in names):
@@ -196,7 +198,7 @@ def find_source_director_conflicts(data_map):
             # A supplied photo must still agree with the local record.
             if photo and correct_photo != photo:
                 continue
-            if person.kp_photo_url != correct_photo and correct.person_id != person.id:
+            if (source_less or person.kp_photo_url != correct_photo) and correct.person_id != person.id:
                 conflicts.append({
                     'show_id': show_id, 'wrong_credit_id': entry.id,
                     'correct_credit_id': correct.id,
