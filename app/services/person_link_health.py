@@ -25,20 +25,23 @@ def calculate_repeated_director_links_metric():
     total = _count(
         """
         SELECT count(*) FROM (
-            SELECT c.show_id, coalesce(c.canonical_person_id, (
-                SELECT coalesce(p.master_person_id, p.id)
-                FROM app_person p WHERE p.id = c.person_id
-            ))
-            FROM app_showcrew c
-            WHERE c.profession = ANY(%s) OR c.en_profession = ANY(%s)
-            GROUP BY c.show_id, coalesce(c.canonical_person_id, (
-                SELECT coalesce(p.master_person_id, p.id)
-                FROM app_person p WHERE p.id = c.person_id
-            ))
-            HAVING min(c.person_id) <> max(c.person_id)
+            SELECT show_id, root_id
+            FROM (
+                SELECT c.show_id, c.person_id, c.canonical_person_id AS root_id
+                FROM app_showcrew c
+                WHERE (c.profession = ANY(%s) OR c.en_profession = ANY(%s))
+                  AND c.canonical_person_id IS NOT NULL
+                UNION ALL
+                SELECT c.show_id, c.person_id, coalesce(p.master_person_id, p.id)
+                FROM app_showcrew c JOIN app_person p ON p.id = c.person_id
+                WHERE (c.profession = ANY(%s) OR c.en_profession = ANY(%s))
+                  AND c.canonical_person_id IS NULL
+            ) credits
+            GROUP BY show_id, root_id
+            HAVING min(person_id) <> max(person_id)
         ) groups
         """,
-        [roles, roles],
+        [roles, roles, roles, roles],
     )
     return [{'name': 'director_links', 'value': total}]
 
