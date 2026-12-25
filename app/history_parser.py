@@ -538,6 +538,11 @@ def _update_show_details_once(
                             },
                         )
 
+        if show.type in SERIES_TYPES and show.imdb_url:
+            from app.services.series_reconciliation import reconcile_series_imdb
+
+            show = reconcile_series_imdb(show)
+
         if show.type in SERIES_TYPES and not show.status:
             logging.warning(
                 'KinoPub details for show %s contain no usable status; '

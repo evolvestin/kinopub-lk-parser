@@ -16,6 +16,19 @@ from app.models import Show, ShowDuration
 from app.services.show_identity import get_show_by_kinopub_id
 from app.tasks import enqueue_show_update, notify_new_episode_task
 from shared.constants import SHOW_TYPE_MAPPING, SHOW_TYPES_TRACKED_VIA_NEW_EPISODES
+from app.services.series_reconciliation import imdb_title_id
+from app.management.commands.link_series_tmdb_ids import kp_title_id
+
+
+def needs_identity_check_for_new_episode(show, duration_exists):
+    """Check source identity only when this feed contains an unseen episode."""
+    if not show or duration_exists:
+        return False
+    if show.tmdb_id or imdb_title_id(show.imdb_id) or imdb_title_id(show.imdb_url) or kp_title_id(show.kinopoisk_url):
+        return False
+    return not show.__class__.objects.filter(
+        pk=show.pk, series_tmdb_link__title_verified=True
+    ).exists()
 
 
 class Command(LoggableBaseCommand):
@@ -111,10 +124,11 @@ class Command(LoggableBaseCommand):
                             show.type = show_type
                             show.save(update_fields=['type'])
 
+                        check_identity = needs_identity_check_for_new_episode(show, duration_exists)
                         if not show_has_details or not duration_exists:
                             enqueue_show_update(
                                 [show.id],
-                                details=not show_has_details,
+                                details=not show_has_details or check_identity,
                                 durations=not duration_exists,
                                 ratings=not show_has_details,
                             )

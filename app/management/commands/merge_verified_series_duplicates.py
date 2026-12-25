@@ -2,7 +2,7 @@ from collections import defaultdict
 
 from django.core.management.base import BaseCommand
 from django.db import IntegrityError
-from django.db.models import Count
+from app.management.commands.verify_series_tmdb_links import normalized_title
 
 from app.management.commands.link_series_tmdb_ids import kp_title_id
 from app.models import SeriesTmdbLink, Show
@@ -14,6 +14,17 @@ from shared.constants import SERIES_TYPES
 def compatible(left, right):
     a, b = kp_title_id(left.kinopoisk_url), kp_title_id(right.kinopoisk_url)
     return not (a and b and a != b)
+
+
+def corroborated(left, right):
+    """Require title evidence as well as the shared TMDB identity."""
+    a, b = kp_title_id(left.kinopoisk_url), kp_title_id(right.kinopoisk_url)
+    if a and a == b or left.imdb_id and left.imdb_id == right.imdb_id:
+        return True
+    names = lambda show: {normalized_title(show.title), normalized_title(show.original_title)} - {''}
+    return bool(names(left) & names(right)) and (
+        not left.year or not right.year or abs(left.year - right.year) <= 1
+    )
 
 
 class Command(BaseCommand):
@@ -33,6 +44,10 @@ class Command(BaseCommand):
             nonlocal merged, skipped
             if not compatible(left, right):
                 self.stdout.write(f'skipped {left.pk} <- {right.pk}: conflicting Kinopoisk title IDs')
+                skipped += 1
+                return
+            if not corroborated(left, right):
+                self.stdout.write(f'skipped {left.pk} <- {right.pk}: title or year mismatch')
                 skipped += 1
                 return
             preferred = None
@@ -67,39 +82,28 @@ class Command(BaseCommand):
                     return
             merged += 1
 
-        links = list(SeriesTmdbLink.objects.filter(show__type__in=SERIES_TYPES, title_verified=True)
-                     .select_related('show').order_by('show_id'))
-        for link in links:
-            if options['limit'] and merged >= options['limit']:
-                break
-            if not Show.objects.filter(pk=link.show_id).exists():
+        # Include link-to-link matches as well as direct-to-link matches.
+        groups = defaultdict(set)
+        for pk, tmdb in Show.objects.filter(type__in=SERIES_TYPES, tmdb_id__isnull=False).values_list('pk', 'tmdb_id'):
+            groups[tmdb].add(pk)
+        for pk, tmdb, direct in SeriesTmdbLink.objects.filter(
+            show__type__in=SERIES_TYPES, title_verified=True
+        ).values_list('show_id', 'tmdb_id', 'show__tmdb_id'):
+            if direct and direct != tmdb:
+                skipped += 1
                 continue
-            candidates = list(Show.objects.filter(tmdb_id=link.tmdb_id, type__in=SERIES_TYPES)
-                              .exclude(pk=link.show_id))
-            if len(candidates) != 1:
-                if candidates:
-                    self.stdout.write(f'skipped {link.show_id}: multiple direct TMDB matches')
-                    skipped += 1
-                continue
-            linked, direct = link.show, candidates[0]
-            if linked.kinopub_id or not direct.kinopub_id:
-                attempt(linked, direct)
-            else:
-                attempt(direct, linked)
-
-        groups = defaultdict(list)
-        duplicate_ids = Show.objects.filter(tmdb_id__isnull=False, type__in=SERIES_TYPES).values(
-            'tmdb_id'
-        ).annotate(n=Count('id')).filter(n__gt=1).values('tmdb_id')
-        for show in Show.objects.filter(tmdb_id__in=duplicate_ids, type__in=SERIES_TYPES).order_by('pk'):
-            groups[show.tmdb_id].append(show)
+            groups[tmdb].add(pk)
         for group in groups.values():
             if options['limit'] and merged >= options['limit']:
                 break
             if len(group) < 2:
                 continue
-            group.sort(key=lambda show: (not bool(show.kinopub_id), show.pk))
-            canonical = group[0]
-            for duplicate in group[1:]:
+            ordered = sorted(Show.objects.filter(pk__in=group), key=lambda show: (not bool(show.kinopub_id), show.pk))
+            canonical = ordered[0]
+            for duplicate in ordered[1:]:
+                if options['limit'] and merged >= options['limit']:
+                    break
+                if not Show.objects.filter(pk=canonical.pk).exists() or not Show.objects.filter(pk=duplicate.pk).exists():
+                    continue
                 attempt(canonical, duplicate)
         self.stdout.write(f'merges={merged} skipped={skipped} applied={options["apply"]}')

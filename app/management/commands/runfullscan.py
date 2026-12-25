@@ -181,6 +181,10 @@ def parse_and_save_catalog_page(driver, mode):
                     existing_show.imdb_id = i_id
 
             existing_show.save()
+            if existing_show.type in SERIES_TYPES and data.get('imdb_url'):
+                from app.services.series_reconciliation import reconcile_series_imdb
+
+                existing_show = reconcile_series_imdb(existing_show, i_id or data['imdb_url'])
             # Existing TMDB/IMDb rows can acquire a KinoPub ID during a full
             # scan. They need the same deferred details/duration processing as
             # a newly created row; historically only new rows were enqueued.

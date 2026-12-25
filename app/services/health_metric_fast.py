@@ -19,7 +19,7 @@ from app.services.metrics import (
 )
 from app.services.person_metric_summary import person_metric_summary_ready
 from app.services.person_link_health import PERSON_LINK_HEALTH_CHECKS
-from app.services.series_duplicate_health import calculate_series_duplicate_candidates
+from app.services.series_duplicate_health import calculate_series_duplicate_candidates, calculate_shared_series_tmdb_ids
 from app.services.person_photo_metric_summary import person_photo_metric_summary_ready
 from app.services.show_metric_summary import show_metric_summary_ready
 
@@ -115,6 +115,7 @@ def calculate_unused_persons_metric_fast():
 FAST_HEALTH_DATA_CHECKS = (
     *PERSON_LINK_HEALTH_CHECKS,
     ('Возможные дубли сериалов', calculate_series_duplicate_candidates, 'value'),
+    ('Повторяющиеся TMDB ID сериалов', calculate_shared_series_tmdb_ids, 'value'),
     ('Нет рейтинга KP', calculate_missing_kp_metric_fast, 'value'),
     ('Нет рейтинга IMDb', calculate_missing_imdb_metric_fast, 'value'),
     ('KinoPub без года', calculate_missing_year_metric_fast, 'value'),
