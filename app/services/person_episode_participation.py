@@ -5,7 +5,7 @@ from collections import defaultdict
 from django.db import connection
 from django.db.models import Q
 
-from app.models import Person, SeriesParticipation
+from app.models import Person, SeriesParticipation, SeriesPersonIdentity
 from shared.constants import PROFESSION_TRANS_MAP
 
 
@@ -32,8 +32,11 @@ def _preferred_counts(rows):
 
 
 def person_episode_participation(person_ids, show_ids=None):
+    linked_ids = SeriesPersonIdentity.objects.filter(
+        local_person_id__in=person_ids
+    ).values('tmdb_person_id')
     rows = _trusted_rows(SeriesParticipation.objects.filter(
-        Q(person_id__in=person_ids) | Q(person__series_identity__local_person_id__in=person_ids)
+        Q(person_id__in=person_ids) | Q(person_id__in=linked_ids)
     )).values_list(
         'show_id', 'show__tmdb_id', 'show__series_tmdb_link__tmdb_id', 'role', 'source', 'episode_count'
     )

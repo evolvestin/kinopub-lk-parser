@@ -2190,9 +2190,13 @@ def webapp_get_collection(request, collection_type, item_id):
             target_ids += list(SeriesPersonIdentity.objects.filter(
                 local_person_id__in=target_ids
             ).values_list('tmdb_person_id', flat=True))
-            shows = shows.filter(
-                Q(showcrew__person__id__in=target_ids) | Q(seriesparticipation__person_id__in=target_ids)
-            )
+            from app.models import SeriesParticipation
+
+            crew_show_ids = ShowCrew.objects.filter(person_id__in=target_ids).values('show_id')
+            participation_show_ids = SeriesParticipation.objects.filter(
+                person_id__in=target_ids
+            ).values('show_id')
+            shows = shows.filter(pk__in=crew_show_ids.union(participation_show_ids, all=True))
             title = person.name
 
             crew_qs = ShowCrew.objects.filter(person_id__in=target_ids)
@@ -2242,7 +2246,9 @@ def webapp_get_collection(request, collection_type, item_id):
         else:
             return JsonResponse({'error': 'Invalid collection type'}, status=400)
 
-        shows = shows.order_by('-year', '-id').distinct()
+        shows = shows.order_by('-year', '-id')
+        if collection_type != 'person':
+            shows = shows.distinct()
 
         sliced_shows = list(shows[offset : offset + limit + 1])
         has_more = len(sliced_shows) > limit

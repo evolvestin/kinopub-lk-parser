@@ -16,6 +16,10 @@
       <div class="spinner"></div>
     </div>
 
+    <div v-else-if="loadError && items.length === 0" class="empty">
+      <div>Не удалось загрузить коллекцию</div>
+      <button class="tab clickable" @click="retryLoad">Повторить</button>
+    </div>
     <template v-else>
       <!-- КАРТОЧКА ПЕРСОНЫ В КОЛЛЕКЦИИ -->
       <div v-if="personInfo" 
@@ -54,6 +58,9 @@
       <div v-if="loadingMore" class="loader-inline" style="padding: 20px;">
         <div class="spinner" style="width: 24px; height: 24px;"></div>
       </div>
+      <div v-if="loadError && items.length" class="empty">
+        <button class="tab clickable" @click="retryMore">Повторить загрузку</button>
+      </div>
 
       <div ref="sentinelEl" style="height: 40px; width: 100%; pointer-events: none;"></div>
     </template>
@@ -77,6 +84,7 @@ const items = ref([])
 const personInfo = ref(null)
 const loading = ref(true)
 const loadingMore = ref(false)
+const loadError = ref(false)
 const hasMore = ref(true)
 const offset = ref(0)
 const limit = 50
@@ -94,6 +102,7 @@ const loadData = async (isLoadMore = false) => {
     items.value = []
     hasMore.value = true
   }
+  loadError.value = false
 
   try {
     const data = await api.get(`collection/${props.type}/${props.itemId}/?offset=${offset.value}&limit=${limit}`)
@@ -110,17 +119,32 @@ const loadData = async (isLoadMore = false) => {
 
   } catch (e) {
     console.error('[CollectionLayer] Failed to load collection:', e)
-    uiStore.showToast('Ошибка загрузки коллекции')
+    loadError.value = true
+    hasMore.value = false
+    if (isLoadMore) {
+      offset.value -= limit
+      uiStore.showToast('Ошибка загрузки коллекции')
+    }
   } finally {
     loading.value = false
     loadingMore.value = false
   }
 }
 
+const retryLoad = async () => {
+  await loadData()
+  nextTick(setupObserver)
+}
+
 const loadMore = async () => {
   if (loading.value || loadingMore.value || !hasMore.value) return
   offset.value += limit
   await loadData(true)
+}
+
+const retryMore = async () => {
+  hasMore.value = true
+  await loadMore()
 }
 
 const setupObserver = () => {
