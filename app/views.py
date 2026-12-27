@@ -1945,7 +1945,6 @@ def webapp_get_show_full(request, show_id):
         from app.services.person_episode_participation import show_episode_participation
 
         episode_counts = show_episode_participation(show.id) if show.type in SERIES_TYPES else {}
-
         for crew_member in show.showcrew_set.all():
             person = crew_member.person.canonical
             norm_ru = crew_member.normalized_profession
@@ -1965,18 +1964,6 @@ def webapp_get_show_full(request, show_id):
                     'confirmed_episode_count': episode_counts.get((norm_ru, person.id)),
                 }
             )
-
-        extra_people = Person.objects.in_bulk({pid for _, pid in episode_counts})
-        for (role, pid), count in episode_counts.items():
-            if pid in seen_canonical_by_prof[role] or pid not in extra_people:
-                continue
-            person = extra_people[pid]
-            seen_canonical_by_prof[role].add(pid)
-            crew_grouped[role].append({
-                'id': pid, 'name': person.name, 'photo_url': person.photo_url,
-                'fallback_photo_url': person.kp_photo_url if person.tmdb_photo_url else None,
-                'confirmed_episode_count': count,
-            })
 
         preferred_order = [
             'Актёр',

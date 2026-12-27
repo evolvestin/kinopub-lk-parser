@@ -193,6 +193,15 @@ that have not yet been matched:
   for person matching, and do not modify IMDb duplicates at all. IMDb is
   explicitly out of scope for person deduplication.
 
+## Series crew display policy
+
+Follow `docs/series-participation.md` when changing show crew or episode counts.
+The show card uses existing `ShowCrew` entries and role grouping. Never expand
+the card with roles or people found only in `SeriesParticipation`. Show known
+counts as compact badges on existing people, and omit unknown counts. Keep
+participation rankings independent of the card. Cover these boundaries in
+regression checks when changing the API or UI.
+
 ## External rating storage policy
 
 * `ExternalRating.kp` is the authoritative Kinopoisk rating field. New code,
