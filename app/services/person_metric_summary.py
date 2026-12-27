@@ -225,6 +225,9 @@ def refresh_dirty_person_metric_summaries(batch_size=5000, force=False):
                     sql, params = _insert_summary_sql(
                         'sc.canonical_person_id = ANY(%s)', upsert=True
                     )
+                    # This is a bounded incremental refresh. Avoid a full
+                    # ShowCrew scan while its dirty rows are locked.
+                    cursor.execute('SET LOCAL enable_seqscan = off')
                     cursor.execute(sql, [*params, canonical_ids])
                     cursor.execute(
                         f'''

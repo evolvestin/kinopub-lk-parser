@@ -3,6 +3,7 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import Count
 
 from app.models import Person
 from app.services.metrics import invalidate_duplicate_photo_urls_cache
@@ -28,13 +29,13 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        known_tmdb_urls = (
-            Person.objects.filter(master_person__isnull=True)
-            .filter(tmdb_id__isnull=False)
-            .exclude(tmdb_photo_url__isnull=True)
-            .exclude(tmdb_photo_url='')
-            .values('tmdb_photo_url')
-            .distinct()
+        # Materialize the small set of conflicting URLs once. A nested
+        # subquery over all known people can produce a very expensive plan.
+        known_tmdb_urls = list(
+            Person.objects.filter(master_person__isnull=True, tmdb_photo_url__gt='')
+            .values('tmdb_photo_url').annotate(total=Count('id'), known=Count('tmdb_id'))
+            .filter(total__gt=1, known__gt=0)
+            .values_list('tmdb_photo_url', flat=True)
         )
         selected = (
             Person.objects.filter(
