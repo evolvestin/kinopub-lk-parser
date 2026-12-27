@@ -592,6 +592,11 @@ def sync_show_from_tmdb(
             defaults={'en_profession': person_data.get('department')},
         )
 
+    if details.get('id') == show.tmdb_id:
+        from app.services.director_credit_dedup import reconcile_sourceless_director_credits
+
+        reconcile_sourceless_director_credits(show, crew_data)
+
     if media_type == 'movie':
         runtime = details.get('runtime')
         if runtime and runtime > 0:

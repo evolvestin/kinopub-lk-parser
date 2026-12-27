@@ -1,11 +1,31 @@
 from django.test import TestCase
 
 from app.models import Person, Show, ShowCrew
-from app.services.director_credit_dedup import deduplicate_director_credits
+from app.services.director_credit_dedup import (
+    deduplicate_director_credits,
+    reconcile_sourceless_director_credits,
+)
 from app.services.metrics import calculate_duplicate_photo_urls_metric
 
 
 class DirectorCreditDedupTests(TestCase):
+    def test_source_confirmed_director_removes_only_unused_sourceless_credit(self):
+        show = Show.objects.create(title='Test', type='Movie')
+        good = Person.objects.create(name='Alex Smith', tmdb_id=123)
+        local = Person.objects.create(name='Alex Smith')
+        other = Person.objects.create(name='Alex Smith', kinopoisk_person_id=456)
+        for person in (good, local, other):
+            ShowCrew.objects.create(show=show, person=person, canonical_person=person, profession='Director')
+        self.assertEqual(reconcile_sourceless_director_credits(show, [
+            {'id': 123, 'name': 'Alex Smith', 'job': 'Director'},
+            {'id': 789, 'name': 'Alex Smith', 'job': 'Director'},
+        ]), 0)
+        self.assertEqual(reconcile_sourceless_director_credits(show, [
+            {'id': 123, 'name': 'Alex Smith', 'job': 'Director'},
+        ]), 1)
+        self.assertTrue(Person.objects.filter(pk=local.pk).exists())
+        self.assertTrue(ShowCrew.objects.filter(show=show, person=other).exists())
+
     def test_kp_photo_groups_remain_visible_with_tmdb_ids(self):
         Person.objects.create(name='A', tmdb_id=11, kp_photo_url='https://example.org/a.jpg')
         Person.objects.create(name='B', tmdb_id=12, kp_photo_url='https://example.org/a.jpg')
