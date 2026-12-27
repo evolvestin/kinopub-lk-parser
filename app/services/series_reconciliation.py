@@ -9,6 +9,36 @@ from app.services.show_merge import ShowMergeConflictError, merge_show_records
 from shared.constants import SERIES_TYPES
 
 
+def reconcile_series_content(show):
+    """Match a fully described KinoPub series to one unambiguous TMDB row."""
+    if (show.type not in SERIES_TYPES or not show.kinopub_id or not show.year
+            or not all((show.title, show.original_title, show.plot))
+            or show.is_3d or show.ignore_collision):
+        return show
+    candidates = list(Show.objects.filter(
+        type=show.type, year=show.year, kinopub_id__isnull=True,
+        tmdb_id__isnull=False, is_3d=False, ignore_collision=False,
+        title__iexact=show.title.strip(), original_title__iexact=show.original_title.strip(),
+    ).exclude(pk=show.pk)[:2])
+    if len(candidates) != 1:
+        return show
+    other = candidates[0]
+    normalize_plot = lambda value: ' '.join((value or '').split()).casefold()
+    if (not normalize_plot(other.plot) or normalize_plot(other.plot) != normalize_plot(show.plot)
+            or (show.imdb_id and other.imdb_id and show.imdb_id != other.imdb_id)
+            or (show.tmdb_id and show.tmdb_id != other.tmdb_id)):
+        return show
+    from app.management.commands.link_series_tmdb_ids import kp_title_id
+    a, b = kp_title_id(show.kinopoisk_url), kp_title_id(other.kinopoisk_url)
+    if a and b and a != b:
+        return show
+    try:
+        merge_show_records(show.pk, other.pk, allow_kinopub_alias=True)
+    except (ShowMergeConflictError, IntegrityError):
+        return show
+    return Show.objects.get(pk=show.pk)
+
+
 def imdb_title_id(value):
     match = re.search(r'(?:^|/)(tt\d{7,10})(?:$|[/?#])', value or '')
     return match.group(1) if match else None

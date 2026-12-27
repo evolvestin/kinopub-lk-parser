@@ -507,6 +507,10 @@ def _update_show_details_once(
                 show = Show.objects.get(pk=canonical.id)
 
         record_kinopub_source(show, kinopub_id, is_3d=source_is_3d)
+        if show.type in SERIES_TYPES:
+            from app.services.series_reconciliation import reconcile_series_content
+
+            show = reconcile_series_content(show)
 
         for label, model, relation in [
             ('Страна', Country, show.countries),

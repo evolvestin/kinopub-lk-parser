@@ -1,10 +1,21 @@
 from django.test import TestCase
 
 from app.models import Show
-from app.services.series_reconciliation import reconcile_series_imdb
+from app.services.series_reconciliation import reconcile_series_content, reconcile_series_imdb
 
 
 class SeriesReconciliationTests(TestCase):
+    def test_exact_content_match_merges_only_without_identity_conflicts(self):
+        fields = dict(title='Series', original_title='Series', type='Series', year=2020, plot='Story')
+        tmdb = Show.objects.create(**fields, tmdb_id=42, imdb_id='tt1234567')
+        kino = Show.objects.create(**fields, kinopub_id=10, imdb_id='tt7654321')
+        self.assertEqual(reconcile_series_content(kino).pk, kino.pk)
+        self.assertTrue(Show.objects.filter(pk=tmdb.pk).exists())
+        kino.imdb_id = None
+        kino.save()
+        self.assertEqual(reconcile_series_content(kino).tmdb_id, 42)
+        self.assertFalse(Show.objects.filter(pk=tmdb.pk).exists())
+
     def test_late_imdb_merges_existing_series(self):
         tmdb = Show.objects.create(title='Harry Potter', type='Series', tmdb_id=224377,
                                    imdb_id='tt13918446')
