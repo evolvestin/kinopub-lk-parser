@@ -69,6 +69,14 @@ def merge_person_aliases(master_id, alias_ids):
     if child_ids:
         Person.objects.filter(id__in=child_ids).update(master_person_id=master.id)
     Person.objects.filter(id__in=[p.id for p in pending]).update(master_person_id=master.id)
+    # Keep the indexed canonical credit identity in sync when aliases move.
+    # Otherwise a later import can recreate a second director link.
+    ShowCrew.objects.filter(person_id__in=affected).update(canonical_person_id=master.id)
+    from app.services.director_credit_dedup import deduplicate_director_credits
+
+    show_ids = sorted(shows)
+    for start in range(0, len(show_ids), 200):
+        deduplicate_director_credits(show_ids[start:start + 200])
     mark_director_stats_dirty(shows)
     def invalidate_caches():
         invalidate_duplicate_photo_urls_cache()

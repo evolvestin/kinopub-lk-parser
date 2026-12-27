@@ -16,6 +16,8 @@ from app.services.metrics import (
     _aggregate_by_display_type,
     calculate_missing_country_meta_metric,
     calculate_unmapped_genres_metric,
+    calculate_duplicate_photo_urls_metric,
+    calculate_unused_persons_metric,
 )
 from app.services.person_metric_summary import person_metric_summary_ready
 from app.services.person_link_health import PERSON_LINK_HEALTH_CHECKS
@@ -93,23 +95,11 @@ def calculate_no_countries_metric_fast():
 
 
 def calculate_duplicate_photo_urls_metric_fast():
-    tmdb = PersonPhotoGroup.objects.filter(source='tmdb').count()
-    kp = PersonPhotoGroup.objects.filter(source='kp').count()
-    data = [
-        {'name': 'TMDB дубликаты', 'value': tmdb},
-        {'name': 'KP дубликаты', 'value': kp},
-    ]
-    return sorted(data, key=lambda item: item['value'], reverse=True)
+    return calculate_duplicate_photo_urls_metric()
 
 
 def calculate_unused_persons_metric_fast():
-    state = PersonMetricSummaryState.objects.filter(id=1).values(
-        'root_person_count', 'used_person_count', 'non_root_used_person_count'
-    ).get()
-    used_root = state['used_person_count'] - state['non_root_used_person_count']
-    if used_root < 0 or used_root > state['root_person_count']:
-        raise FastHealthMetricsUnavailable('Person metric aggregate counters are inconsistent.')
-    return [{'name': 'Без ролей', 'value': state['root_person_count'] - used_root}]
+    return calculate_unused_persons_metric()
 
 
 FAST_HEALTH_DATA_CHECKS = (

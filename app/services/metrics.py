@@ -1595,7 +1595,13 @@ def calculate_duplicate_photo_urls_metric(photo_summary=None):
         return sorted(data, key=lambda x: x['value'], reverse=True)
 
     tmdb_dupes = _count_duplicate_photo_groups('tmdb_photo_url')
-    kp_dupes = _count_duplicate_photo_groups('kp_photo_url')
+    # KP photos are authoritative fallback identity evidence even when
+    # every member already has a TMDB ID. Keep those groups visible.
+    kp_dupes = (
+        Person.objects.filter(master_person__isnull=True, kp_photo_url__gt='')
+        .values('kp_photo_url').annotate(cnt=Count('*')).filter(cnt__gt=1)
+        .count()
+    )
 
     data = [
         {'name': 'TMDB дубликаты', 'value': tmdb_dupes},

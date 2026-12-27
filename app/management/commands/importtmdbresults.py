@@ -522,6 +522,13 @@ class Command(LoggableBaseCommand):
                 batch_size=batch_size,
                 ignore_conflicts=True,
             )
+            from app.services.director_credit_dedup import deduplicate_director_credits
+            from shared.constants import DIRECTOR_ROLES
+
+            deduplicate_director_credits(
+                row.show_id for row in crew_rows
+                if row.profession in DIRECTOR_ROLES or row.en_profession in DIRECTOR_ROLES
+            )
 
         if photo_urls:
             unresolved_urls = set(

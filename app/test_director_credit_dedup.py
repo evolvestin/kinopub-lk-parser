@@ -1,0 +1,30 @@
+from django.test import TestCase
+
+from app.models import Person, Show, ShowCrew
+from app.services.director_credit_dedup import deduplicate_director_credits
+from app.services.metrics import calculate_duplicate_photo_urls_metric
+
+
+class DirectorCreditDedupTests(TestCase):
+    def test_kp_photo_groups_remain_visible_with_tmdb_ids(self):
+        Person.objects.create(name='A', tmdb_id=11, kp_photo_url='https://example.org/a.jpg')
+        Person.objects.create(name='B', tmdb_id=12, kp_photo_url='https://example.org/a.jpg')
+        values = {row['name']: row['value'] for row in calculate_duplicate_photo_urls_metric()}
+        self.assertEqual(values['KP дубликаты'], 1)
+
+    def test_only_confirmed_director_links_are_collapsed(self):
+        show = Show.objects.create(title='Test', type='Movie')
+        root = Person.objects.create(name='Alex')
+        alias = Person.objects.create(name='Alias', master_person=root)
+        namesake = Person.objects.create(name='Alex')
+        ShowCrew.objects.create(show=show, person=root, canonical_person=root, profession='Director')
+        ShowCrew.objects.create(show=show, person=alias, canonical_person=root, profession='Directing')
+        ShowCrew.objects.create(show=show, person=alias, canonical_person=root, profession='Actor')
+        ShowCrew.objects.create(show=show, person=namesake, canonical_person=namesake, profession='Director')
+        self.assertEqual(deduplicate_director_credits([show.pk], apply=False), 1)
+        self.assertEqual(ShowCrew.objects.filter(show=show).count(), 4)
+        self.assertEqual(deduplicate_director_credits([show.pk]), 1)
+        self.assertEqual(deduplicate_director_credits([show.pk]), 0)
+        self.assertTrue(Person.objects.filter(pk=alias.pk).exists())
+        self.assertTrue(ShowCrew.objects.filter(show=show, person=alias, profession='Actor').exists())
+        self.assertTrue(ShowCrew.objects.filter(show=show, person=namesake).exists())

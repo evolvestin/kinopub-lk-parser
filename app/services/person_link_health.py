@@ -1,6 +1,7 @@
 """Fresh database diagnostics for person and director credit links."""
 
 from django.db import connection, transaction
+from shared.constants import DIRECTOR_ROLES
 
 def _count(sql, params=()):
     with connection.cursor() as cursor:
@@ -9,9 +10,8 @@ def _count(sql, params=()):
 
 
 def run_fast_person_link_check(check):
-    """Bound each independent diagnostic in the public report."""
+    """Run each independent diagnostic with the report's statement timeout."""
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute("SET LOCAL statement_timeout = '1500ms'")
         cursor.execute("SET LOCAL jit = off")
         return check()
 
@@ -19,7 +19,13 @@ def run_fast_person_link_check(check):
 def calculate_repeated_director_links_metric():
     """Count titles with director credits on multiple rows of one person."""
     total = _count(
-        "SELECT count(*) FROM app_director_health_group WHERE kind=1 AND members > 1"
+        """SELECT count(*) FROM (
+            SELECT c.show_id, coalesce(p.master_person_id, c.canonical_person_id, p.id)
+            FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
+            WHERE c.profession=ANY(%s) OR c.en_profession=ANY(%s)
+            GROUP BY 1, 2 HAVING count(DISTINCT c.person_id)>1
+        ) groups""",
+        [list(DIRECTOR_ROLES), list(DIRECTOR_ROLES)],
     )
     return [{'name': 'director_links', 'value': total}]
 
@@ -27,14 +33,25 @@ def calculate_repeated_director_links_metric():
 def calculate_same_name_director_candidates_metric():
     """Count title/name groups with distinct people requiring review."""
     total = _count(
-        "SELECT count(*) FROM app_director_health_group WHERE kind=2 AND members > 1"
+        """SELECT count(*) FROM (
+            SELECT c.show_id, lower(btrim(p.name))
+            FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
+            WHERE (c.profession=ANY(%s) OR c.en_profession=ANY(%s))
+              AND nullif(btrim(p.name),'') IS NOT NULL
+            GROUP BY 1, 2 HAVING count(DISTINCT coalesce(p.master_person_id,p.id))>1
+        ) groups""",
+        [list(DIRECTOR_ROLES), list(DIRECTOR_ROLES)],
     )
     return [{'name': 'director_candidates', 'value': total}]
 
 
 def calculate_duplicate_kp_person_ids_metric():
     """Count source IDs assigned to multiple root people."""
-    total = _count("SELECT count(*) FROM app_kp_health_group WHERE members > 1")
+    total = _count("""SELECT count(*) FROM (
+        SELECT kinopoisk_person_id FROM app_person
+        WHERE master_person_id IS NULL AND kinopoisk_person_id IS NOT NULL
+        GROUP BY kinopoisk_person_id HAVING count(*) > 1
+    ) groups""")
     return [{'name': 'kp_person_ids', 'value': total}]
 
 

@@ -593,6 +593,13 @@ class Command(LoggableBaseCommand):
 
         if crew_objects:
             ShowCrew.objects.bulk_create(crew_objects, ignore_conflicts=True, batch_size=2000)
+            from app.services.director_credit_dedup import deduplicate_director_credits
+            from shared.constants import DIRECTOR_ROLES
+
+            deduplicate_director_credits(
+                row.show_id for row in crew_objects
+                if row.profession in DIRECTOR_ROLES or row.en_profession in DIRECTOR_ROLES
+            )
 
         if ext_ratings_to_update:
             ExternalRating.objects.bulk_create(
