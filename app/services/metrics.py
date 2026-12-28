@@ -974,11 +974,15 @@ def _unused_persons_queryset():
 
     # Episode-only credits are roles too. Resolve verified cross-source identities
     # with the same precedence used for episode statistics.
-    episode_people = _trusted_rows(SeriesParticipation.objects.exclude(role='').exclude(source=''))
-    episode_people = episode_people.annotate(canonical_id=Coalesce(
+    episode_rows = _trusted_rows(SeriesParticipation.objects.exclude(role='').exclude(source=''))
+    local_people = episode_rows.annotate(canonical_id=Coalesce(
         'person__series_identity__local_person__master_person_id',
         'person__series_identity__local_person_id', 'person__master_person_id', 'person_id',
     )).order_by().values('canonical_id')
+    source_people = episode_rows.annotate(canonical_id=Coalesce(
+        'person__master_person_id', 'person_id',
+    )).order_by().values('canonical_id')
+    episode_people = local_people.union(source_people, all=True)
     return Person.objects.filter(master_person__isnull=True).filter(
         ~Exists(used_persons), ~Q(pk__in=episode_people)
     )

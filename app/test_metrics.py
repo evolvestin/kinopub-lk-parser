@@ -390,8 +390,9 @@ class UnusedPersonMetricTests(TestCase):
                                            evidence_url='https://example.org/evidence')
         SeriesParticipation.objects.create(show=show, person=source_person, role='actor',
                                            source='tmdb', episode_count=2)
-        self.assertEqual(calculate_unused_persons_metric(), [{'name': 'Без ролей', 'value': 1}])
+        self.assertEqual(calculate_unused_persons_metric(), [{'name': 'Без ролей', 'value': 0}])
         self.assertFalse(get_unused_persons_list().filter(pk=person.pk).exists())
+        self.assertFalse(get_unused_persons_list().filter(pk=source_person.pk).exists())
         self.assertFalse(ShowCrew.objects.filter(show=show).exists())
 
     def test_unverified_tmdb_episode_role_does_not_count(self):
