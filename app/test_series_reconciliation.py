@@ -1,10 +1,31 @@
 from django.test import TestCase
 
 from app.models import Show
-from app.services.series_reconciliation import reconcile_series_content, reconcile_series_imdb
+from app.services.series_reconciliation import (
+    reconcile_series_content, reconcile_series_imdb, reconcile_series_source_id,
+)
 
 
 class SeriesReconciliationTests(TestCase):
+    def test_current_poiskkino_tmdb_id_merges_only_matching_title(self):
+        fields = dict(title='Series', original_title='Series', type='Series', year=2020)
+        other = Show.objects.create(**fields, tmdb_id=42)
+        show = Show.objects.create(**fields, kinopub_id=10,
+                                   kinopoisk_url='https://www.kinopoisk.ru/series/123/')
+        self.assertEqual(reconcile_series_source_id(show, {'id': 999, 'externalId': {'tmdb': 42}}).pk, show.pk)
+        self.assertTrue(Show.objects.filter(pk=other.pk).exists())
+        result = reconcile_series_source_id(show, {'id': 123, 'externalId': {'tmdb': 42}})
+        self.assertEqual(result.tmdb_id, 42)
+        self.assertFalse(Show.objects.filter(pk=other.pk).exists())
+
+    def test_source_id_does_not_override_conflicting_imdb(self):
+        fields = dict(title='Series', original_title='Series', type='Series', year=2020)
+        other = Show.objects.create(**fields, tmdb_id=42, imdb_id='tt1234567')
+        show = Show.objects.create(**fields, kinopub_id=10, imdb_id='tt7654321',
+                                   kinopoisk_url='https://www.kinopoisk.ru/series/123/')
+        reconcile_series_source_id(show, {'id': 123, 'externalId': {'tmdb': 42}})
+        self.assertTrue(Show.objects.filter(pk=other.pk).exists())
+
     def test_exact_content_match_merges_only_without_identity_conflicts(self):
         fields = dict(title='Series', original_title='Series', type='Series', year=2020, plot='Story')
         tmdb = Show.objects.create(**fields, tmdb_id=42, imdb_id='tt1234567')

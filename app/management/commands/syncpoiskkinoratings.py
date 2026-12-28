@@ -180,6 +180,16 @@ class Command(LoggableBaseCommand):
                         )
                     if unique_items:
                         self._process_batch(list(unique_items.values()), kp_mapping, now)
+                        from app.services.series_reconciliation import reconcile_series_source_id
+                        from shared.constants import SERIES_TYPES
+
+                        items_by_show = {
+                            kp_mapping[k]: item for k, item in unique_items.items() if k in kp_mapping
+                        }
+                        for show in Show.objects.filter(
+                            pk__in=items_by_show, type__in=SERIES_TYPES, kinopub_id__isnull=False,
+                        ):
+                            reconcile_series_source_id(show, items_by_show[show.pk])
                         transaction.on_commit(invalidate_duplicate_photo_urls_cache)
 
             self._with_deadlock_retry(persist_batch, 'saving a Poiskkino batch')

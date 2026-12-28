@@ -9,6 +9,42 @@ from app.services.show_merge import ShowMergeConflictError, merge_show_records
 from shared.constants import SERIES_TYPES
 
 
+def reconcile_series_source_id(show, item):
+    """Reuse the TMDB identity supplied by the current Poiskkino title response."""
+    from app.management.commands.link_series_tmdb_ids import kp_title_id
+
+    if (show.type not in SERIES_TYPES or not show.kinopub_id or show.is_3d
+            or show.ignore_collision or not isinstance(item, dict)
+            or kp_title_id(show.kinopoisk_url) != item.get('id') or not item.get('id')):
+        return show
+    external = item.get('externalId')
+    if not isinstance(external, dict):
+        return show
+    try:
+        tmdb_id = int(external.get('tmdb') or 0)
+    except (TypeError, ValueError):
+        return show
+    if tmdb_id <= 0 or (show.tmdb_id and show.tmdb_id != tmdb_id):
+        return show
+    candidates = list(Show.objects.filter(
+        tmdb_id=tmdb_id, type=show.type, kinopub_id__isnull=True,
+        is_3d=False, ignore_collision=False,
+    ).exclude(pk=show.pk)[:2])
+    if len(candidates) != 1:
+        return show
+    other = candidates[0]
+    if (show.year != other.year or not show.year
+            or show.title.strip().casefold() != other.title.strip().casefold()
+            or show.original_title.strip().casefold() != other.original_title.strip().casefold()
+            or (show.imdb_id and other.imdb_id and show.imdb_id != other.imdb_id)):
+        return show
+    try:
+        merge_show_records(show.pk, other.pk)
+    except (ShowMergeConflictError, IntegrityError):
+        return show
+    return Show.objects.get(pk=show.pk)
+
+
 def reconcile_series_content(show):
     """Match a fully described KinoPub series to one unambiguous TMDB row."""
     if (show.type not in SERIES_TYPES or not show.kinopub_id or not show.year
