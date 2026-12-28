@@ -979,12 +979,10 @@ def _unused_persons_queryset():
         'person__series_identity__local_person__master_person_id',
         'person__series_identity__local_person_id', 'person__master_person_id', 'person_id',
     )).order_by().values('canonical_id')
-    source_people = episode_rows.annotate(canonical_id=Coalesce(
-        'person__master_person_id', 'person_id',
-    )).order_by().values('canonical_id')
-    episode_people = local_people.union(source_people, all=True)
+    source_people = episode_rows.filter(person_id=OuterRef('pk'))
+    source_aliases = episode_rows.filter(person__master_person_id=OuterRef('pk'))
     return Person.objects.filter(master_person__isnull=True).filter(
-        ~Exists(used_persons), ~Q(pk__in=episode_people)
+        ~Exists(used_persons), ~Exists(source_people), ~Exists(source_aliases), ~Q(pk__in=local_people)
     )
 
 
