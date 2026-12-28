@@ -1107,6 +1107,21 @@ class WebAppAnalyticsEvent(models.Model):
         ordering = ['-created_at']
 
 
+class HealthMetricReview(models.Model):
+    """A scoped review decision. A changed fingerprint invalidates the decision."""
+
+    kind = models.CharField(max_length=32)
+    subject = models.CharField(max_length=64)
+    fingerprint = models.CharField(max_length=64)
+    reason = models.CharField(max_length=100)
+    reviewed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['kind', 'subject'], name='uniq_health_review_subject'),
+        ]
+
+
 class HealthUserPopulationAggregate(models.Model):
     """Constant-size user counters used by fast and strict health reports."""
 

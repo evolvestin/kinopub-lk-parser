@@ -35,6 +35,7 @@ from redis import Redis
 
 from app.admin_site import admin_site
 from app.models import (
+    HealthMetricReview,
     CasinoSpin,
     Code,
     Country,
@@ -2566,6 +2567,17 @@ class ShowCrewAdmin(admin.ModelAdmin):
     @admin.display(description='Итоговое отображение (EN)')
     def get_norm_en(self, obj):
         return obj.normalized_en_profession
+
+
+@admin.register(HealthMetricReview, site=admin_site)
+class HealthMetricReviewAdmin(admin.ModelAdmin):
+    list_display = ('kind', 'subject', 'reason', 'reviewed_at')
+    list_filter = ('kind', 'reason')
+    search_fields = ('subject', 'reason')
+    readonly_fields = ('kind', 'subject', 'fingerprint', 'reviewed_at')
+
+    def has_add_permission(self, request):
+        return False
 
 
 @admin.register(SiteMetric, site=admin_site)

@@ -32,18 +32,10 @@ def calculate_repeated_director_links_metric():
 
 
 def calculate_same_name_director_candidates_metric():
-    """Count title/name groups with distinct people requiring review."""
-    total = _count(
-        """SELECT count(*) FROM (
-            SELECT c.show_id, lower(btrim(p.name))
-            FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
-            WHERE (c.profession=ANY(%s) OR c.en_profession=ANY(%s))
-              AND nullif(btrim(p.name),'') IS NOT NULL
-            GROUP BY 1, 2 HAVING count(DISTINCT coalesce(p.master_person_id,p.id))>1
-        ) groups""",
-        [list(DIRECTOR_ROLES), list(DIRECTOR_ROLES)],
-    )
-    return [{'name': 'director_candidates', 'value': total}]
+    """Count current name groups requiring review, retaining reviewed totals."""
+    from app.services.health_metric_reviews import director_groups, reviewed_group_counts
+    sql, params = director_groups()
+    return [{'name': 'director_candidates', **reviewed_group_counts('director', sql, params)}]
 
 
 def calculate_duplicate_kp_person_ids_metric():

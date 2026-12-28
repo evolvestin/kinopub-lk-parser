@@ -161,6 +161,7 @@ class Command(LoggableBaseCommand):
         has_warnings = False
         metrics_lines = []
         fast_metric_values = {}
+        fast_metric_exclusions = {}
         fast_metric_errors = []
         last_actions = {}
         errors_24h_count = None
@@ -315,9 +316,17 @@ class Command(LoggableBaseCommand):
                         total = sum(item.get(sum_key, 0) for item in items)
                         if mode == 'fast':
                             fast_metric_values[label] = total
+                            excluded = sum(item.get('excluded', 0) for item in items)
+                            if excluded:
+                                fast_metric_exclusions[label] = excluded
                         if total > 0:
                             metrics_lines.append(f'• {html_secure(label)}: <b>{total}</b>')
                             has_warnings = True
+                        excluded = sum(item.get('excluded', 0) for item in items)
+                        if excluded:
+                            metrics_lines.append(
+                                f'• {html_secure(label)} — исключения: <b>{excluded}</b>'
+                            )
                     except Exception as e:
                         has_warnings = True
                         if mode == 'fast':
@@ -688,6 +697,7 @@ class Command(LoggableBaseCommand):
                         'checked_at': timezone.localtime(now).isoformat(),
                         'duration_seconds': round(time.monotonic() - command_started, 3),
                         'metrics': fast_metric_values,
+                        'metric_exclusions': fast_metric_exclusions,
                         'errors_24h_count': errors_24h_count,
                         'site_activity_24h': site_activity_24h,
                         'user_counts': user_counts,

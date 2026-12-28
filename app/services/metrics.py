@@ -2065,7 +2065,11 @@ def calculate_unused_persons_metric():
         previous_parallel, previous_jit = cursor.fetchone()
         cursor.execute("SET LOCAL max_parallel_workers_per_gather = 0")
         cursor.execute("SET LOCAL jit = off")
-        unused_count = _unused_persons_queryset().values('id').count()
+        from django.db.models import Count
+        from app.services.health_metric_reviews import person_review_query
+        queryset, excluded = person_review_query(_unused_persons_queryset())
+        counts = queryset.aggregate(total=Count('pk'), reviewed=Count('pk', filter=excluded))
+        unused_count = counts['total'] - counts['reviewed']
         cursor.execute("SELECT set_config('max_parallel_workers_per_gather', %s, true)", [previous_parallel])
         cursor.execute("SELECT set_config('jit', %s, true)", [previous_jit])
-    return [{'name': 'Без ролей', 'value': unused_count}]
+    return [{'name': 'Без ролей', 'value': unused_count, 'excluded': counts['reviewed']}]
