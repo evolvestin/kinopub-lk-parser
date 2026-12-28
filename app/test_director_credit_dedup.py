@@ -32,6 +32,20 @@ class DirectorCreditDedupTests(TestCase):
         values = {row['name']: row['value'] for row in calculate_duplicate_photo_urls_metric()}
         self.assertEqual(values['KP дубликаты'], 1)
 
+    def test_source_confirmed_english_name_can_keep_kp_credit(self):
+        show = Show.objects.create(title='Test', type='Movie')
+        good = Person.objects.create(name='Алекс', en_name='Alex Smith', kinopoisk_person_id=456)
+        local = Person.objects.create(name='Алекс')
+        other_show = Show.objects.create(title='Other', type='Movie')
+        for person in (good, local):
+            ShowCrew.objects.create(show=show, person=person, canonical_person=person, profession='Director')
+        ShowCrew.objects.create(show=other_show, person=local, canonical_person=local, profession='Actor')
+        self.assertEqual(reconcile_sourceless_director_credits(show, [
+            {'id': 123, 'name': 'Алекс', 'original_name': 'Alex Smith', 'job': 'Director'},
+        ]), 1)
+        self.assertTrue(ShowCrew.objects.filter(show=other_show, person=local).exists())
+        self.assertTrue(ShowCrew.objects.filter(show=show, person=good).exists())
+
     def test_only_confirmed_director_links_are_collapsed(self):
         show = Show.objects.create(title='Test', type='Movie')
         root = Person.objects.create(name='Alex')

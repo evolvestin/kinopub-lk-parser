@@ -7,6 +7,23 @@ from app.services.director_credit_dedup import reconcile_sourceless_director_cre
 from app.services.health_metric_reviews import staged_director_counts
 from app.services.tmdb_client import TMDBClient, safe_tmdb_error
 from app.services.verified_person_merge import merge_person_aliases, validate_person_merge
+from app.management.commands.verify_series_tmdb_links import normalized_title
+
+
+def find_confirmed_movie_details(client, show, people):
+    """Find a source title only with exact title, year and known director identity."""
+    title = normalized_title(show.original_title)
+    director_ids = {p.tmdb_id for p in people if p.tmdb_id}
+    if not title or not show.year or not director_ids:
+        return None
+    results = client._get_catalog_json('search/movie', {'query': show.original_title, 'year': show.year}) or {}
+    matches = [r for r in results.get('results', []) if normalized_title(r.get('original_title')) == title
+               and (r.get('release_date') or '')[:4] == str(show.year)]
+    if len(matches) != 1:
+        return None
+    details = client.get_details(matches[0]['id'], 'movie')
+    crew = ((details or {}).get('credits') or {}).get('crew') or []
+    return details if any(c.get('job') == 'Director' and c.get('id') in director_ids for c in crew) else None
 
 
 class Command(BaseCommand):
@@ -37,6 +54,7 @@ class Command(BaseCommand):
                     if options['apply']:
                         count, _ = merge_person_aliases(master.pk, [alias.pk])
                         totals['merged'] += count
+                        merged = bool(count)
                     else:
                         totals['merged'] += 1
                     merged = True
@@ -46,19 +64,22 @@ class Command(BaseCommand):
                 continue
             show = Show.objects.get(pk=show_id)
             media = 'tv' if show.type in ('Series', 'Documentary Series', 'TV Show') else 'movie'
-            if not show.tmdb_id or not client.api_key:
+            if not client.api_key:
                 totals['pending'] += 1
                 continue
             try:
-                data = client.get_details(show.tmdb_id, media)
-                if not isinstance(data, dict) or data.get('id') != show.tmdb_id:
+                data = (client.get_details(show.tmdb_id, media) if show.tmdb_id else
+                        find_confirmed_movie_details(client, show, people) if media == 'movie' else None)
+                if not isinstance(data, dict) or (show.tmdb_id and data.get('id') != show.tmdb_id):
                     totals['pending'] += 1
                     continue
+                removed = 0
                 if options['apply']:
-                    totals['removed_credits'] += reconcile_sourceless_director_credits(
+                    removed = reconcile_sourceless_director_credits(
                         show, (data.get('credits') or {}).get('crew')
                     )
-                totals['pending'] += 1
+                    totals['removed_credits'] += removed
+                totals['pending'] += int(not removed)
             except Exception as error:
                 totals['errors'] += 1
                 self.stderr.write(f'TMDB audit failed: {safe_tmdb_error(error)}')

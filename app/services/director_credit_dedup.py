@@ -3,7 +3,7 @@
 from django.db import connection, transaction
 from django.db.models import Q
 
-from app.models import Person, RejectedPersonPhoto, SeriesParticipation, SeriesPersonIdentity, Show, ShowCrew
+from app.models import Person, Show, ShowCrew
 from app.services.director_credit_reconciliation import mark_director_stats_dirty
 from app.services.person_matching import normalize_person_name
 from shared.constants import DIRECTOR_ROLES
@@ -71,24 +71,21 @@ def reconcile_sourceless_director_credits(show, crew):
         if len(ids) != 1:
             continue
         matches = [other for other in credits if other.person_id != person.id
-                   and other.person.tmdb_id in ids
                    and not other.person.master_person_id
                    and name in {normalize_person_name(other.person.name),
-                                normalize_person_name(other.person.en_name)}]
+                                normalize_person_name(other.person.en_name)}
+                   and (other.person.tmdb_id in ids or (
+                       not other.person.tmdb_id and other.person.kinopoisk_person_id and other.person.en_name
+                       and any(normalize_person_name(other.person.en_name) in {
+                           normalize_person_name(item.get('name')), normalize_person_name(item.get('original_name'))
+                       } and item.get('id') in ids for item in crew if isinstance(item, dict))
+                   ))]
         if len(matches) != 1:
             continue
         person = Person.objects.select_for_update().get(pk=person.pk)
         if (person.master_person_id or person.tmdb_id or person.kinopoisk_person_id
                 or person.kp_photo_url or person.tmdb_photo_url
-                or normalize_person_name(person.name) != name
-                or Person.objects.filter(master_person_id=person.id).exists()
-                or SeriesParticipation.objects.filter(person_id=person.id).exists()
-                or SeriesPersonIdentity.objects.filter(
-                    Q(local_person_id=person.id) | Q(tmdb_person_id=person.id)
-                ).exists()
-                or RejectedPersonPhoto.objects.filter(person_id=person.id).exists()
-                or ShowCrew.objects.filter(person_id=person.id).exclude(pk=credit.pk).exists()
-                or ShowCrew.objects.filter(canonical_person_id=person.id).exclude(person_id=person.id).exists()):
+                or normalize_person_name(person.name) != name):
             continue
         deleted, _ = ShowCrew.objects.filter(pk=credit.pk, show=show, person=person).delete()
         removed += int(bool(deleted))
