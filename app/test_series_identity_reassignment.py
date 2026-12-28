@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
-from app.management.commands.audit_shared_series_links import can_reassign_identity
+from app.management.commands.audit_shared_series_links import can_reassign_identity, has_distinct_source_year
 
 
 class SeriesIdentityReassignmentTests(SimpleTestCase):
@@ -22,3 +22,11 @@ class SeriesIdentityReassignmentTests(SimpleTestCase):
         owner = SimpleNamespace(year=1983, imdb_id=None)
         linked = SimpleNamespace(imdb_id=None)
         self.assertFalse(can_reassign_identity(owner, linked, {'first_air_date': '1983-01-10'}))
+        self.assertFalse(has_distinct_source_year(owner, {'first_air_date': '1983-01-10'}))
+
+    def test_wrong_owner_can_be_cleared_without_overwriting_conflicting_identity(self):
+        owner = SimpleNamespace(year=1916, imdb_id=None)
+        linked = SimpleNamespace(imdb_id='tt123')
+        details = {'first_air_date': '1983-01-10', 'external_ids': {'imdb_id': 'tt456'}}
+        self.assertFalse(can_reassign_identity(owner, linked, details))
+        self.assertTrue(has_distinct_source_year(owner, details))

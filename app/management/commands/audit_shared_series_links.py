@@ -26,6 +26,12 @@ def can_reassign_identity(owner, linked, details):
     return confirmed_imdb or distinct_year
 
 
+def has_distinct_source_year(owner, details):
+    date = details.get('first_air_date') or ''
+    remote_year = int(date[:4]) if date[:4].isdigit() else None
+    return bool(remote_year and owner.year and abs(owner.year - remote_year) > 1)
+
+
 class Command(BaseCommand):
     help = 'Recheck conflicting verified series links against TMDB title evidence.'
 
@@ -79,7 +85,9 @@ class Command(BaseCommand):
                 elif linked_matches and not owner_matches and len(owners) == 1:
                     imdb = (details.get('external_ids') or {}).get('imdb_id')
                     owner = owners[0]
-                    if not can_reassign_identity(owner, link.show, details):
+                    reassign = can_reassign_identity(owner, link.show, details)
+                    clear_only = not reassign and has_distinct_source_year(owner, details)
+                    if not reassign and not clear_only:
                         totals['unresolved'] += 1
                         continue
                     if options['apply']:
@@ -101,7 +109,8 @@ class Command(BaseCommand):
                                 totals['unresolved'] += 1
                                 continue
                             Show.objects.filter(pk=owner.pk).update(tmdb_id=None)
-                            Show.objects.filter(pk=link.show_id).update(tmdb_id=link.tmdb_id)
+                            if reassign:
+                                Show.objects.filter(pk=link.show_id).update(tmdb_id=link.tmdb_id)
                     totals['corrected'] += 1
                 else:
                     totals['unresolved'] += 1
