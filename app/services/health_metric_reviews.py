@@ -115,8 +115,7 @@ DIRECTOR_GROUPS = """
          AND count(DISTINCT nullif(p.kp_photo_url,''))=
              count(DISTINCT CASE WHEN nullif(p.kp_photo_url,'') IS NOT NULL THEN p.id END)
          AND (count(DISTINCT p.tmdb_id)=count(DISTINCT p.id)
-           OR (count(DISTINCT p.kinopoisk_person_id)=count(DISTINCT p.id)
-               AND count(DISTINCT nullif(p.kp_photo_url,''))=count(DISTINCT p.id)))
+           OR count(DISTINCT p.kinopoisk_person_id)=count(DISTINCT p.id))
         ) AS auto_deferred,
         md5(string_agg(DISTINCT jsonb_build_array(p.id,p.master_person_id,p.tmdb_id,
         p.kinopoisk_person_id,p.kp_photo_url,p.tmdb_photo_url)::text,'|' ORDER BY

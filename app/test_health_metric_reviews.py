@@ -74,6 +74,17 @@ class HealthMetricReviewTests(TestCase):
         Person.objects.filter(pk=b.pk).update(kp_photo_url=a.kp_photo_url)
         self.assertEqual(calculate_same_name_director_candidates_metric()[0]['value'], 1)
 
+    def test_distinct_kp_ids_without_photos_are_distinct_source_identities(self):
+        show = Show.objects.create(title='Test', type='Movie')
+        a = Person.objects.create(name='Alex', kinopoisk_person_id=1)
+        b = Person.objects.create(name='Alex', kinopoisk_person_id=2)
+        ShowCrew.objects.create(show=show, person=a, profession='Director')
+        ShowCrew.objects.create(show=show, person=b, profession='Director')
+        result = calculate_same_name_director_candidates_metric()[0]
+        self.assertEqual((result['value'], result['excluded']), (0, 1))
+        Person.objects.filter(pk=b.pk).update(kinopoisk_person_id=1)
+        self.assertEqual(calculate_same_name_director_candidates_metric()[0]['value'], 1)
+
     def test_unused_count_matches_source_relationships(self):
         show = Show.objects.create(title='Series', type='Series', tmdb_id=10)
         crew = Person.objects.create(name='Crew')
