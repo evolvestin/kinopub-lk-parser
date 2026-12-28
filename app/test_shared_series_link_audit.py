@@ -37,3 +37,17 @@ class SharedSeriesLinkAuditTests(TestCase):
         right.refresh_from_db()
         self.assertIsNone(wrong.tmdb_id)
         self.assertEqual(right.tmdb_id, 123)
+
+    @patch('app.management.commands.audit_shared_series_links.time.sleep')
+    @patch('app.management.commands.audit_shared_series_links.TMDBClient')
+    def test_merges_when_both_titles_match_source_alternatives(self, client, sleep):
+        first = Show.objects.create(title='First', original_title='First', type='Series',
+                                    tmdb_id=123, kinopub_id=456)
+        second = Show.objects.create(title='Second', original_title='Second', type='Series')
+        SeriesTmdbLink.objects.create(show=second, tmdb_id=123, title_verified=True)
+        client.return_value._get_catalog_json.return_value = {
+            'id': 123, 'name': 'First', 'original_name': 'Second',
+        }
+        call_command('audit_shared_series_links', '--apply')
+        self.assertTrue(Show.objects.filter(pk=first.pk).exists())
+        self.assertFalse(Show.objects.filter(pk=second.pk).exists())

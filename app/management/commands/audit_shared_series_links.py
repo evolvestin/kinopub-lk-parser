@@ -7,7 +7,9 @@ from django.db.models import Subquery
 from django.utils import timezone
 
 from app.management.commands.verify_series_tmdb_links import title_matches
+from app.management.commands.merge_verified_series_duplicates import compatible
 from app.models import SeriesTmdbLink, Show
+from app.services.show_merge import ShowMergeConflictError, merge_show_records
 from app.services.tmdb_client import TMDBClient, safe_tmdb_error
 from shared.constants import SERIES_TYPES
 
@@ -21,7 +23,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         client = TMDBClient()
         direct = Show.objects.filter(type__in=SERIES_TYPES, tmdb_id__isnull=False)
-        totals = dict(checked=0, invalidated=0, corrected=0, unresolved=0, errors=0)
+        totals = dict(checked=0, invalidated=0, corrected=0, merged=0, unresolved=0, errors=0)
         links = SeriesTmdbLink.objects.filter(
             title_verified=True, show__type__in=SERIES_TYPES, show__tmdb_id__isnull=True,
             tmdb_id__in=Subquery(direct.values('tmdb_id')),
@@ -44,6 +46,24 @@ class Command(BaseCommand):
                             title_verified=False, title_checked_at=timezone.now(),
                         )
                     totals['invalidated'] += 1
+                elif linked_matches and owner_matches and len(owners) == 1:
+                    owner = owners[0]
+                    preferred = (details.get('external_ids') or {}).get('imdb_id')
+                    conflict = owner.imdb_id and link.show.imdb_id and owner.imdb_id != link.show.imdb_id
+                    if not compatible(owner, link.show) or (conflict and preferred not in (owner.imdb_id, link.show.imdb_id)):
+                        totals['unresolved'] += 1
+                        continue
+                    canonical, duplicate = sorted(
+                        (owner, link.show), key=lambda s: (not bool(s.kinopub_id), s.pk)
+                    )
+                    if options['apply']:
+                        try:
+                            merge_show_records(canonical.pk, duplicate.pk, allow_kinopub_alias=True,
+                                               preferred_imdb_id=preferred if conflict else None)
+                        except ShowMergeConflictError:
+                            totals['unresolved'] += 1
+                            continue
+                    totals['merged'] += 1
                 elif linked_matches and not owner_matches and len(owners) == 1:
                     imdb = (details.get('external_ids') or {}).get('imdb_id')
                     owner = owners[0]
