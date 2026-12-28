@@ -2,7 +2,9 @@ from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
-from app.management.commands.audit_shared_series_links import can_reassign_identity, has_distinct_source_year
+from app.management.commands.audit_shared_series_links import (
+    can_reassign_identity, confirmed_link_winner, has_distinct_source_year,
+)
 
 
 class SeriesIdentityReassignmentTests(SimpleTestCase):
@@ -30,3 +32,11 @@ class SeriesIdentityReassignmentTests(SimpleTestCase):
         details = {'first_air_date': '1983-01-10', 'external_ids': {'imdb_id': 'tt456'}}
         self.assertFalse(can_reassign_identity(owner, linked, details))
         self.assertTrue(has_distinct_source_year(owner, details))
+
+    def test_only_unique_source_confirmed_link_wins(self):
+        details = {'name': 'Example', 'first_air_date': '2012-01-01', 'external_ids': {'imdb_id': 'tt123'}}
+        show = SimpleNamespace(title='Example', original_title='', year=2012, imdb_id='tt123')
+        winner = SimpleNamespace(show=show)
+        other = SimpleNamespace(show=SimpleNamespace(title='Example', original_title='', year=2013, imdb_id=None))
+        self.assertIs(confirmed_link_winner([winner, other], details), winner)
+        self.assertIsNone(confirmed_link_winner([winner, winner], details))

@@ -3,7 +3,7 @@ from django.core.management.base import BaseCommand
 import time
 
 from django.db import transaction
-from django.db.models import Subquery
+from django.db.models import Count, Subquery
 from django.utils import timezone
 
 from app.management.commands.verify_series_tmdb_links import title_matches
@@ -30,6 +30,14 @@ def has_distinct_source_year(owner, details):
     date = details.get('first_air_date') or ''
     remote_year = int(date[:4]) if date[:4].isdigit() else None
     return bool(remote_year and owner.year and abs(owner.year - remote_year) > 1)
+
+
+def confirmed_link_winner(links, details):
+    imdb = (details.get('external_ids') or {}).get('imdb_id')
+    if not imdb:
+        return None
+    matches = [link for link in links if link.show.imdb_id == imdb and title_matches(link.show, details)]
+    return matches[0] if len(matches) == 1 else None
 
 
 class Command(BaseCommand):
@@ -114,6 +122,35 @@ class Command(BaseCommand):
                     totals['corrected'] += 1
                 else:
                     totals['unresolved'] += 1
+            except Exception as error:
+                totals['errors'] += 1
+                self.stderr.write(f'TMDB verification failed: {safe_tmdb_error(error)}')
+            finally:
+                time.sleep(0.5)
+        groups = SeriesTmdbLink.objects.filter(title_verified=True, show__type__in=SERIES_TYPES).values(
+            'tmdb_id'
+        ).annotate(n=Count('pk')).filter(n__gt=1).values_list('tmdb_id', flat=True)
+        for tmdb_id in list(groups):
+            try:
+                details = client._get_catalog_json(
+                    f'tv/{tmdb_id}', {'append_to_response': 'alternative_titles,external_ids'}
+                )
+                if not isinstance(details, dict) or details.get('id') != tmdb_id:
+                    totals['unresolved'] += 1
+                    continue
+                links = list(SeriesTmdbLink.objects.filter(
+                    tmdb_id=tmdb_id, title_verified=True, show__type__in=SERIES_TYPES
+                ).select_related('show'))
+                winner = confirmed_link_winner(links, details)
+                if winner is None:
+                    totals['unresolved'] += 1
+                    continue
+                others = [link.pk for link in links if link.pk != winner.pk]
+                if options['apply']:
+                    SeriesTmdbLink.objects.filter(pk__in=others, tmdb_id=tmdb_id, title_verified=True).update(
+                        title_verified=False, title_checked_at=timezone.now()
+                    )
+                totals['invalidated'] += len(others)
             except Exception as error:
                 totals['errors'] += 1
                 self.stderr.write(f'TMDB verification failed: {safe_tmdb_error(error)}')
