@@ -4,7 +4,9 @@ from datetime import timedelta
 from django.utils import timezone
 
 from app.models import HealthMetricReview, Person, Show, ShowCrew, SeriesParticipation, SeriesPersonIdentity
-from app.services.health_metric_reviews import director_groups, person_fingerprint, series_groups
+from app.services.health_metric_reviews import (
+    director_groups, person_fingerprint, reviewed_group_counts, series_groups, staged_director_counts,
+)
 from app.services.metrics import _unused_persons_queryset, calculate_unused_persons_metric
 from app.services.person_link_health import calculate_same_name_director_candidates_metric
 from app.services.series_duplicate_health import calculate_series_duplicate_candidates
@@ -38,6 +40,9 @@ class HealthMetricReviewTests(TestCase):
         self.review_group('director', director_groups([show.pk]))
         result = calculate_same_name_director_candidates_metric()[0]
         self.assertEqual((result['value'], result['excluded']), (0, 1))
+        sql, params = director_groups()
+        self.assertEqual(staged_director_counts(), reviewed_group_counts('director', sql, params))
+        self.assertEqual(staged_director_counts(), {'value': 0, 'excluded': 1})
         Person.objects.filter(pk=b.pk).update(kinopoisk_person_id=42)
         self.assertEqual(calculate_same_name_director_candidates_metric()[0]['value'], 1)
 

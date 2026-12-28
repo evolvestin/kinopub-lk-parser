@@ -33,13 +33,12 @@ def calculate_repeated_director_links_metric():
 
 def calculate_same_name_director_candidates_metric():
     """Count current name groups requiring review, retaining reviewed totals."""
-    from app.services.health_metric_reviews import director_groups, reviewed_group_counts
+    from app.services.health_metric_reviews import staged_director_counts
     from app.services.metrics import _heavy_metric_query
-    sql, params = director_groups()
-    with _heavy_metric_query('64MB', timeout_ms=900_000) as cursor:
+    with _heavy_metric_query('128MB', timeout_ms=900_000) as cursor:
         cursor.execute("SET LOCAL jit = off")
         cursor.execute("SET LOCAL enable_parallel_hash = off")
-        counts = reviewed_group_counts('director', sql, params)
+        counts = staged_director_counts()
     return [{'name': 'director_candidates', **counts}]
 
 

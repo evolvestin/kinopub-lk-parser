@@ -1,6 +1,6 @@
 """Fresh candidate queries with scoped, invalidatable review decisions."""
 
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Count, Exists, F, Func, JSONField, OuterRef, Q, TextField
 from django.db.models.functions import Cast, MD5
 
@@ -149,6 +149,28 @@ def director_groups(show_ids=None):
     scope = 'AND c.show_id=ANY(%s)' if show_ids is not None else ''
     params = [roles, roles] + ([list(show_ids)] if show_ids is not None else []) + [roles, roles]
     return DIRECTOR_GROUPS.format(scope=scope), params
+
+
+def staged_director_counts():
+    """Build a fresh, transaction-local set of candidate keys before reviewing."""
+    roles = list(DIRECTOR_ROLES)
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("""
+          CREATE TEMP TABLE health_director_candidates ON COMMIT DROP AS
+          SELECT c.show_id, lower(btrim(p.name)) AS name
+          FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
+          WHERE (c.profession=ANY(%s) OR c.en_profession=ANY(%s))
+            AND nullif(btrim(p.name),'') IS NOT NULL
+          GROUP BY c.show_id, lower(btrim(p.name))
+          HAVING count(DISTINCT coalesce(p.master_person_id,p.id))>1
+        """, [roles, roles])
+        cursor.execute("ANALYZE health_director_candidates")
+        # Reuse the identity/fingerprint logic with the freshly staged keys.
+        details = DIRECTOR_GROUPS[DIRECTOR_GROUPS.index('    SELECT g.show_id'):]
+        details = details.replace('FROM candidates g', 'FROM health_director_candidates g')
+        counts = reviewed_group_counts('director', details, [roles, roles])
+        cursor.execute("DROP TABLE health_director_candidates")
+        return counts
 
 
 def series_groups(show_ids=None):
