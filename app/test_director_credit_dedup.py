@@ -24,6 +24,8 @@ class DirectorCreditDedupTests(TestCase):
             {'id': 123, 'name': 'Alex Smith', 'job': 'Director'},
         ]), 1)
         self.assertTrue(Person.objects.filter(pk=local.pk).exists())
+        local.refresh_from_db()
+        self.assertEqual(local.master_person_id, good.pk)
         self.assertTrue(ShowCrew.objects.filter(show=show, person=other).exists())
 
     def test_kp_photo_groups_remain_visible_with_tmdb_ids(self):
@@ -45,6 +47,8 @@ class DirectorCreditDedupTests(TestCase):
         ]), 1)
         self.assertTrue(ShowCrew.objects.filter(show=other_show, person=local).exists())
         self.assertTrue(ShowCrew.objects.filter(show=show, person=good).exists())
+        local.refresh_from_db()
+        self.assertIsNone(local.master_person_id)
 
     def test_only_confirmed_director_links_are_collapsed(self):
         show = Show.objects.create(title='Test', type='Movie')

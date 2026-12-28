@@ -3,7 +3,7 @@
 from django.db import connection, transaction
 from django.db.models import Q
 
-from app.models import Person, Show, ShowCrew
+from app.models import Person, RejectedPersonPhoto, SeriesParticipation, SeriesPersonIdentity, Show, ShowCrew
 from app.services.director_credit_reconciliation import mark_director_stats_dirty
 from app.services.person_matching import normalize_person_name
 from shared.constants import DIRECTOR_ROLES
@@ -89,6 +89,14 @@ def reconcile_sourceless_director_credits(show, crew):
             continue
         deleted, _ = ShowCrew.objects.filter(pk=credit.pk, show=show, person=person).delete()
         removed += int(bool(deleted))
+        if (deleted and not ShowCrew.objects.filter(Q(person_id=person.id) | Q(canonical_person_id=person.id)).exists()
+                and not SeriesParticipation.objects.filter(person_id=person.id).exists()
+                and not SeriesPersonIdentity.objects.filter(
+                    Q(local_person_id=person.id) | Q(tmdb_person_id=person.id)).exists()
+                and not RejectedPersonPhoto.objects.filter(person_id=person.id).exists()
+                and not Person.objects.filter(master_person_id=person.id).exists()):
+            # Preserve the source-less row as an alias of the source-confirmed credit.
+            Person.objects.filter(pk=person.id).update(master_person_id=matches[0].person_id)
     if removed:
         mark_director_stats_dirty([show.pk])
     return removed
