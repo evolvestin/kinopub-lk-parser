@@ -35,6 +35,7 @@ from app.models import (
     ShowCrew,
     ShowDuration,
     SeriesParticipation,
+    SeriesPersonIdentity,
     SiteMetric,
     TelegramLog,
     WebAppAnalyticsEvent,
@@ -975,14 +976,19 @@ def _unused_persons_queryset():
     # Episode-only credits are roles too. Resolve verified cross-source identities
     # with the same precedence used for episode statistics.
     episode_rows = _trusted_rows(SeriesParticipation.objects.exclude(role='').exclude(source=''))
-    local_people = episode_rows.annotate(canonical_id=Coalesce(
-        'person__series_identity__local_person__master_person_id',
-        'person__series_identity__local_person_id', 'person__master_person_id', 'person_id',
-    )).order_by().values('canonical_id')
     source_people = episode_rows.filter(person_id=OuterRef('pk'))
-    source_aliases = episode_rows.filter(person__master_person_id=OuterRef('pk'))
+    aliases = Person.objects.filter(master_person_id=OuterRef('pk')).filter(
+        Exists(episode_rows.filter(person_id=OuterRef('pk')))
+    )
+    identities = SeriesPersonIdentity.objects.filter(local_person_id=OuterRef('pk')).filter(
+        Exists(episode_rows.filter(person_id=OuterRef('tmdb_person_id')))
+    )
+    identity_aliases = Person.objects.filter(master_person_id=OuterRef('pk')).filter(
+        Exists(identities)
+    )
     return Person.objects.filter(master_person__isnull=True).filter(
-        ~Exists(used_persons), ~Exists(source_people), ~Exists(source_aliases), ~Q(pk__in=local_people)
+        ~Exists(used_persons), ~Exists(source_people), ~Exists(aliases),
+        ~Exists(identities), ~Exists(identity_aliases),
     )
 
 

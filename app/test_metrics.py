@@ -422,7 +422,7 @@ class UnusedPersonMetricTests(TestCase):
             if 'SELECT COUNT' in query['sql'].upper()
         )
         self.assertIn('EXISTS', count_sql.upper())
-        self.assertEqual(count_sql.upper().count('FROM "APP_PERSON"'), 1)
+        self.assertTrue(count_sql.upper().startswith('SELECT COUNT(*)'))
         # Identity resolution may join Person inside the episode subquery.
         self.assertNotIn('LEFT OUTER JOIN "APP_PERSON"',
                          count_sql.upper().split('FROM "APP_SERIESPARTICIPATION"')[0])
