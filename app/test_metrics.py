@@ -15,6 +15,8 @@ from app.models import (
     Show,
     ShowCrew,
     ShowDuration,
+    SeriesParticipation,
+    SeriesPersonIdentity,
     SiteMetric,
 )
 from app.services.metrics import (
@@ -380,6 +382,24 @@ class AvatarMetricTests(TestCase):
 
 
 class UnusedPersonMetricTests(TestCase):
+    def test_verified_episode_roles_count_without_adding_show_crew(self):
+        show = Show.objects.create(title='Series', original_title='Series', type='Series', tmdb_id=42)
+        person = Person.objects.create(name='Episode actor')
+        source_person = Person.objects.create(name='Source actor', tmdb_id=123)
+        SeriesPersonIdentity.objects.create(tmdb_person=source_person, local_person=person,
+                                           evidence_url='https://example.org/evidence')
+        SeriesParticipation.objects.create(show=show, person=source_person, role='actor',
+                                           source='tmdb', episode_count=2)
+        self.assertEqual(calculate_unused_persons_metric(), [{'name': 'Без ролей', 'value': 1}])
+        self.assertFalse(get_unused_persons_list().filter(pk=person.pk).exists())
+        self.assertFalse(ShowCrew.objects.filter(show=show).exists())
+
+    def test_unverified_tmdb_episode_role_does_not_count(self):
+        show = Show.objects.create(title='Series', original_title='Series', type='Series')
+        person = Person.objects.create(name='Unverified actor')
+        SeriesParticipation.objects.create(show=show, person=person, role='actor', source='tmdb')
+        self.assertEqual(calculate_unused_persons_metric(), [{'name': 'Без ролей', 'value': 1}])
+
     def test_roles_attached_to_an_alias_are_counted_for_the_canonical_person(self):
         master = Person.objects.create(name='Canonical person')
         alias = Person.objects.create(name='Alias person', master_person=master)
@@ -402,7 +422,9 @@ class UnusedPersonMetricTests(TestCase):
         )
         self.assertIn('EXISTS', count_sql.upper())
         self.assertEqual(count_sql.upper().count('FROM "APP_PERSON"'), 1)
-        self.assertNotIn('LEFT OUTER JOIN "APP_PERSON"', count_sql.upper())
+        # Identity resolution may join Person inside the episode subquery.
+        self.assertNotIn('LEFT OUTER JOIN "APP_PERSON"',
+                         count_sql.upper().split('FROM "APP_SERIESPARTICIPATION"')[0])
 
     def test_unused_person_metric_keeps_legacy_fallback_for_null_canonical_ids(self):
         used_person = Person.objects.create(name='Used person')

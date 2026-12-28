@@ -50,6 +50,7 @@ def replace_series_participation(show, source, entries):
     SeriesParticipationScan.objects.update_or_create(show=show, source=source, defaults={'available': True})
 
 
+@transaction.atomic
 def store_tmdb_series_participation(show, payload):
     """Store TMDB aggregate counts. Overlapping jobs cannot safely be added."""
     if not isinstance(payload, dict) or not all(isinstance(payload.get(k), list) for k in ('cast', 'crew')):

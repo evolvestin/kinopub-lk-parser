@@ -34,6 +34,7 @@ from app.models import (
     Show,
     ShowCrew,
     ShowDuration,
+    SeriesParticipation,
     SiteMetric,
     TelegramLog,
     WebAppAnalyticsEvent,
@@ -563,11 +564,7 @@ def generate_global_metrics_snapshot(profession_stats=None) -> dict:
         'professions_stats': professions_stats,
         'en_professions_stats': en_professions_stats,
         'duplicate_photo_urls': duplicate_photo_stats,
-        'unused_persons': (
-            _unused_persons_from_summary(person_summary)
-            if person_summary is not None
-            else calculate_unused_persons_metric()
-        ),
+        'unused_persons': calculate_unused_persons_metric(),
         'tmdb_missing_year': _snapshot_show_metric(show_metric_summary, 'tmdb_missing_year', calculate_tmdb_missing_year_metric),
         'tmdb_missing_status': _snapshot_show_metric(show_metric_summary, 'tmdb_missing_status', calculate_tmdb_missing_status_metric),
         'tmdb_missing_plot': _snapshot_show_metric(show_metric_summary, 'tmdb_missing_plot', calculate_tmdb_missing_plot_metric),
@@ -954,6 +951,12 @@ def get_total_persons_list(show_type: str, max_items=None):
 
 
 def get_unused_persons_list():
+    return _unused_persons_queryset().values(
+        'id', 'name', 'en_name', 'tmdb_photo_url', 'kp_photo_url', 'tmdb_id'
+    )
+
+
+def _unused_persons_queryset():
     # Keep this as a correlated anti-join.  The previous ``id__in`` form
     # materialized a DISTINCT list of every crew member before PostgreSQL
     # could return the first page.  On the production-sized catalogue that
@@ -967,10 +970,17 @@ def get_unused_persons_list():
         # lookup per root person and avoids joining the full Person table.
         used_persons = ShowCrew.objects.filter(canonical_person_id=OuterRef('pk'))
 
-    return (
-        Person.objects.filter(master_person__isnull=True)
-        .filter(~Exists(used_persons))
-        .values('id', 'name', 'en_name', 'tmdb_photo_url', 'kp_photo_url', 'tmdb_id')
+    from app.services.person_episode_participation import _trusted_rows
+
+    # Episode-only credits are roles too. Resolve verified cross-source identities
+    # with the same precedence used for episode statistics.
+    episode_people = _trusted_rows(SeriesParticipation.objects.exclude(role='').exclude(source=''))
+    episode_people = episode_people.annotate(canonical_id=Coalesce(
+        'person__series_identity__local_person__master_person_id',
+        'person__series_identity__local_person_id', 'person__master_person_id', 'person_id',
+    )).order_by().values('canonical_id')
+    return Person.objects.filter(master_person__isnull=True).filter(
+        ~Exists(used_persons), ~Q(pk__in=episode_people)
     )
 
 
@@ -2039,27 +2049,6 @@ def get_tmdb_missing_durations_list(show_type: str):
 
 
 def calculate_unused_persons_metric():
-    if ShowCrew.objects.filter(canonical_person__isnull=True).exists():
-        # Keep compatibility with rows that have not been backfilled yet.
-        used_persons = ShowCrew.objects.annotate(
-            canonical_id=_canonical_person_id_expression()
-        ).filter(canonical_id=OuterRef('pk'))
-    else:
-        # The canonical-person index supports an indexed anti-join and avoids
-        # a full DISTINCT pass across all 15M+ ShowCrew rows.
-        used_persons = ShowCrew.objects.filter(canonical_person_id=OuterRef('pk'))
-
-    # The anti-join hashes millions of person ids. Keep this override local
-    # to this fresh query so it does not spill hundreds of MB to temp files
-    # under PostgreSQL's small global work_mem setting.
     with _heavy_metric_query(UNUSED_PERSON_METRIC_WORK_MEM):
-        unused_count = (
-            Person.objects.filter(master_person__isnull=True)
-            .annotate(has_crew=Exists(used_persons))
-            .filter(has_crew=False)
-            # Keep the anti-join count narrow; otherwise Django wraps a wide
-            # Person row in a subquery before counting it.
-            .values('id')
-            .count()
-        )
+        unused_count = _unused_persons_queryset().values('id').count()
     return [{'name': 'Без ролей', 'value': unused_count}]
