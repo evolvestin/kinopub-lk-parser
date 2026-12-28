@@ -469,6 +469,8 @@ def merge_show_records(
     canonical.genres.add(*duplicate.genres.all())
     _merge_posters(canonical_id, duplicate_id, stats)
     _merge_crew(canonical_id, duplicate_id, stats)
+    from app.services.director_credit_dedup import deduplicate_director_credits
+    stats.crew_deduplicated += deduplicate_director_credits([canonical_id])
     _merge_series_participation(canonical_id, duplicate_id)
     _merge_durations(canonical_id, duplicate_id, stats)
     _merge_histories(canonical_id, duplicate_id, stats)

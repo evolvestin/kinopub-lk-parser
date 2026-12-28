@@ -32,6 +32,18 @@ from shared.media import build_show_poster_options
 
 
 class ShowMergeTests(TestCase):
+    def test_merge_collapses_director_credits_for_same_canonical_person(self):
+        first = Show.objects.create(title='Series', type='Series', kinopub_id=901)
+        second = Show.objects.create(title='Series', type='Series', tmdb_id=902)
+        root = Person.objects.create(name='Director')
+        alias = Person.objects.create(name='Director', master_person=root)
+        ShowCrew.objects.create(show=first, person=root, canonical_person=root, profession='Director')
+        ShowCrew.objects.create(show=second, person=alias, canonical_person=root, profession='Director')
+        result = merge_show_records(first.pk, second.pk)
+        self.assertEqual(result.crew_deduplicated, 1)
+        self.assertEqual(ShowCrew.objects.filter(show=first, canonical_person=root).count(), 1)
+        self.assertTrue(Person.objects.filter(pk=alias.pk).exists())
+
     @patch('app.services.tmdb_client.TMDBClient')
     def test_tmdb_numeric_id_is_scoped_to_media_type(self, client_class):
         movie = Show.objects.create(
