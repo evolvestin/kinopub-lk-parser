@@ -45,35 +45,44 @@ def unused_review_counts(*, audit_ids=False):
       SELECT coalesce(p.master_person_id,p.id) FROM app_showcrew c
         JOIN app_person p ON p.id=c.person_id WHERE c.canonical_person_id IS NULL
     """ if null_canonical else ''
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
         selection = ("array_agg(id) FILTER (WHERE NOT coalesce(deferred,false)), "
                      "count(*) FILTER (WHERE deferred)" if audit_ids else
                      "count(*) FILTER (WHERE NOT coalesce(deferred,false)), "
                      "count(*) FILTER (WHERE deferred)")
-        cursor.execute(f"""
+        cursor.execute("""
+          CREATE TEMP TABLE health_episode_roots ON COMMIT DROP AS
           WITH episode_people AS MATERIALIZED (
             SELECT DISTINCT c.person_id FROM app_seriesparticipation c
             JOIN app_show s ON s.id=c.show_id
             LEFT JOIN app_seriestmdblink l ON l.show_id=s.id
             WHERE c.role<>'' AND c.source<>'' AND
               (c.source NOT IN ('tmdb','tmdb_episode') OR s.tmdb_id IS NOT NULL OR l.title_verified)
-          ), episode_roots AS MATERIALIZED (
+          )
             SELECT coalesce(p.master_person_id,p.id) AS id FROM episode_people e
               JOIN app_person p ON p.id=e.person_id
             UNION
             SELECT coalesce(p.master_person_id,p.id) FROM episode_people e
               JOIN app_seriespersonidentity i ON i.tmdb_person_id=e.person_id
               JOIN app_person p ON p.id=i.local_person_id
-          ), crew_roots AS MATERIALIZED (
+        """)
+        cursor.execute("CREATE UNIQUE INDEX ON health_episode_roots (id)")
+        cursor.execute("ANALYZE health_episode_roots")
+        cursor.execute(f"""
+          CREATE TEMP TABLE health_crew_roots ON COMMIT DROP AS
             SELECT DISTINCT canonical_person_id AS id FROM app_showcrew
               WHERE canonical_person_id IS NOT NULL
             {fallback}
-          ), candidate_ids AS MATERIALIZED (
+        """)
+        cursor.execute("CREATE UNIQUE INDEX ON health_crew_roots (id)")
+        cursor.execute("ANALYZE health_crew_roots")
+        cursor.execute(f"""
+          WITH candidate_ids AS MATERIALIZED (
             SELECT p.id, p.name, p.en_name, p.tmdb_id, p.kinopoisk_person_id,
                    p.kp_photo_url, p.tmdb_photo_url, p.master_person_id, p.created_at
             FROM app_person p
-            LEFT JOIN crew_roots c ON c.id=p.id
-            LEFT JOIN episode_roots e ON e.id=p.id
+            LEFT JOIN health_crew_roots c ON c.id=p.id
+            LEFT JOIN health_episode_roots e ON e.id=p.id
             WHERE p.master_person_id IS NULL AND coalesce(c.id,-1)=-1 AND coalesce(e.id,-1)=-1
           ), candidates AS (
             SELECT p.id, (
@@ -93,6 +102,7 @@ def unused_review_counts(*, audit_ids=False):
           SELECT {selection} FROM candidates
         """)
         value, excluded = cursor.fetchone()
+        cursor.execute("DROP TABLE health_crew_roots, health_episode_roots")
     return (value or []) if audit_ids else {'value': value, 'excluded': excluded}
 
 

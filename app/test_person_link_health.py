@@ -1,4 +1,6 @@
 from django.test import TestCase
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from app.models import Person, Show, ShowCrew
 from app.services.person_link_health import (
@@ -18,8 +20,10 @@ class PersonLinkHealthTests(TestCase):
         return ShowCrew.objects.create(show=self.show, person=person, profession=profession)
 
     def value(self, metric):
-        with self.assertNumQueries(1):
-            return metric()[0]['value']
+        with CaptureQueriesContext(connection) as queries:
+            result = metric()[0]['value']
+        self.assertTrue(any('app_showcrew' in q['sql'] or 'app_person' in q['sql'] for q in queries))
+        return result
 
     def test_repeated_links_and_namesakes_are_separate_fresh_checks(self):
         root = Person.objects.create(name='Alex', kinopoisk_person_id=12)

@@ -19,15 +19,19 @@ def run_fast_person_link_check(check):
 
 def calculate_repeated_director_links_metric():
     """Count titles with director credits on multiple rows of one person."""
-    total = _count(
-        """SELECT count(*) FROM (
+    from app.services.metrics import _heavy_metric_query
+    with _heavy_metric_query('128MB', timeout_ms=900_000) as cursor:
+        cursor.execute("SET LOCAL jit=off")
+        cursor.execute("SET LOCAL enable_parallel_hash=off")
+        total = _count(
+            """SELECT count(*) FROM (
             SELECT c.show_id, coalesce(p.master_person_id, c.canonical_person_id, p.id)
             FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
             WHERE c.profession=ANY(%s) OR c.en_profession=ANY(%s)
             GROUP BY 1, 2 HAVING count(DISTINCT c.person_id)>1
         ) groups""",
-        [list(DIRECTOR_ROLES), list(DIRECTOR_ROLES)],
-    )
+            [list(DIRECTOR_ROLES), list(DIRECTOR_ROLES)],
+        )
     return [{'name': 'director_links', 'value': total}]
 
 
