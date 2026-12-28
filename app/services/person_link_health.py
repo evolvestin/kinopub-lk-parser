@@ -23,15 +23,29 @@ def calculate_repeated_director_links_metric():
     with _heavy_metric_query('128MB', timeout_ms=900_000) as cursor:
         cursor.execute("SET LOCAL jit=off")
         cursor.execute("SET LOCAL enable_parallel_hash=off")
-        total = _count(
-            """SELECT count(*) FROM (
-            SELECT c.show_id, coalesce(p.master_person_id, c.canonical_person_id, p.id)
-            FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
-            WHERE c.profession=ANY(%s) OR c.en_profession=ANY(%s)
-            GROUP BY 1, 2 HAVING count(DISTINCT c.person_id)>1
-        ) groups""",
-            [list(DIRECTOR_ROLES), list(DIRECTOR_ROLES)],
-        )
+        cursor.execute("""
+          CREATE TEMP TABLE health_director_credits ON COMMIT DROP AS
+          SELECT show_id,person_id,canonical_person_id FROM app_showcrew
+          WHERE profession=ANY(%s) OR en_profession=ANY(%s)
+        """, [list(DIRECTOR_ROLES), list(DIRECTOR_ROLES)])
+        cursor.execute("ANALYZE health_director_credits")
+        cursor.execute("""
+          CREATE TEMP TABLE health_multi_director_shows ON COMMIT DROP AS
+          SELECT show_id FROM health_director_credits
+          GROUP BY show_id HAVING count(DISTINCT person_id)>1
+        """)
+        cursor.execute("CREATE UNIQUE INDEX ON health_multi_director_shows (show_id)")
+        cursor.execute("ANALYZE health_multi_director_shows")
+        total = _count("""
+          SELECT count(*) FROM (
+            SELECT c.show_id, coalesce(p.master_person_id,c.canonical_person_id,p.id)
+            FROM health_director_credits c
+            JOIN health_multi_director_shows s ON s.show_id=c.show_id
+            JOIN app_person p ON p.id=c.person_id
+            GROUP BY 1,2 HAVING count(DISTINCT c.person_id)>1
+          ) groups
+        """)
+        cursor.execute("DROP TABLE health_director_credits,health_multi_director_shows")
     return [{'name': 'director_links', 'value': total}]
 
 
