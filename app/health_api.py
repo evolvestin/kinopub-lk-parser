@@ -2,6 +2,7 @@
 
 import json
 import time
+import uuid
 from datetime import datetime
 from io import StringIO
 
@@ -16,7 +17,9 @@ FAST_HEALTH_CACHE_KEY = 'public_fast_health_report_v1'
 FAST_HEALTH_LOCK_KEY = f'{FAST_HEALTH_CACHE_KEY}:refresh_lock'
 FAST_HEALTH_CACHE_TTL_SECONDS = 20 * 60
 FAST_HEALTH_CACHE_RETENTION_SECONDS = 24 * 60 * 60
-FAST_HEALTH_REFRESH_LOCK_SECONDS = 10 * 60
+# A fresh report can take longer than ten minutes on the production catalogue.
+# Keep concurrent requests from starting another full database scan.
+FAST_HEALTH_REFRESH_LOCK_SECONDS = 3 * 60 * 60
 FAST_HEALTH_REFRESH_WAIT_SECONDS = 6
 
 
@@ -47,7 +50,9 @@ def _collect_fast_health_report():
         name: {key: value for key, value in details.items() if key != 'error'}
         for name, details in report.get('service_checks', {}).items()
     }
-    metric_names = tuple(report.get('metrics', {}))
+    from app.services.health_metric_fast import FAST_HEALTH_DATA_CHECKS
+    metric_names = tuple(label for label, _, _ in FAST_HEALTH_DATA_CHECKS)
+    safe_report['metrics'] = {name: value for name, value in report.get('metrics', {}).items() if value > 0}
     safe_report['metric_errors'] = [
         next(
             (name for name in metric_names if error.startswith(f'{name}:')),
@@ -70,6 +75,8 @@ def _response(report, *, stale=False):
     now = timezone.now()
     age_seconds = _get_report_age(report, now)
     payload = {key: value for key, value in report.items() if key != 'cached_at'}
+    payload['metrics'] = {name: value for name, value in payload.get('metrics', {}).items() if value > 0}
+    payload.pop('metric_exclusions', None)
     payload.update(
         {
             'last_request_at': report['cached_at'],
@@ -102,9 +109,10 @@ def public_fast_health(request):
         if age_seconds < FAST_HEALTH_CACHE_TTL_SECONDS:
             return _response(report)
 
+    lock_token = uuid.uuid4().hex
     owns_lock = cache.add(
         FAST_HEALTH_LOCK_KEY,
-        True,
+        lock_token,
         timeout=FAST_HEALTH_REFRESH_LOCK_SECONDS,
     )
     if owns_lock:
@@ -126,7 +134,8 @@ def public_fast_health(request):
                 status=503,
             )
         finally:
-            cache.delete(FAST_HEALTH_LOCK_KEY)
+            if cache.get(FAST_HEALTH_LOCK_KEY) == lock_token:
+                cache.delete(FAST_HEALTH_LOCK_KEY)
 
     deadline = time.monotonic() + FAST_HEALTH_REFRESH_WAIT_SECONDS
     while time.monotonic() < deadline:
