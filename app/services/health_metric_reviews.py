@@ -35,7 +35,7 @@ def person_review_query(queryset):
     return queryset, excluded
 
 
-def unused_review_counts():
+def unused_review_counts(*, audit_ids=False):
     """Compute trusted episode owners once for this fresh diagnostic."""
     from app.models import ShowCrew
 
@@ -46,6 +46,10 @@ def unused_review_counts():
         JOIN app_person p ON p.id=c.person_id WHERE c.canonical_person_id IS NULL
     """ if null_canonical else ''
     with connection.cursor() as cursor:
+        selection = ("array_agg(id) FILTER (WHERE NOT coalesce(deferred,false)), "
+                     "count(*) FILTER (WHERE deferred)" if audit_ids else
+                     "count(*) FILTER (WHERE NOT coalesce(deferred,false)), "
+                     "count(*) FILTER (WHERE deferred)")
         cursor.execute(f"""
           WITH episode_people AS MATERIALIZED (
             SELECT DISTINCT c.person_id FROM app_seriesparticipation c
@@ -83,12 +87,13 @@ def unused_review_counts():
             FROM candidate_ids p
             LEFT JOIN app_healthmetricreview r
               ON r.kind='unused_person' AND r.subject=p.id::text
+              AND (r.reason<>'tmdb_no_eligible_catalog_credit'
+                   OR r.reviewed_at >= now()-interval '30 days')
           )
-          SELECT count(*) FILTER (WHERE NOT coalesce(deferred,false)),
-                 count(*) FILTER (WHERE deferred) FROM candidates
+          SELECT {selection} FROM candidates
         """)
         value, excluded = cursor.fetchone()
-    return {'value': value, 'excluded': excluded}
+    return (value or []) if audit_ids else {'value': value, 'excluded': excluded}
 
 
 DIRECTOR_GROUPS = """
@@ -151,7 +156,7 @@ def director_groups(show_ids=None):
     return DIRECTOR_GROUPS.format(scope=scope), params
 
 
-def staged_director_counts():
+def staged_director_counts(*, audit_rows=False):
     """Build a fresh, transaction-local set of candidate keys before reviewing."""
     roles = list(DIRECTOR_ROLES)
     with transaction.atomic(), connection.cursor() as cursor:
@@ -168,7 +173,16 @@ def staged_director_counts():
         # Reuse the identity/fingerprint logic with the freshly staged keys.
         details = DIRECTOR_GROUPS[DIRECTOR_GROUPS.index('    SELECT g.show_id'):]
         details = details.replace('FROM candidates g', 'FROM health_director_candidates g')
-        counts = reviewed_group_counts('director', details, [roles, roles])
+        if audit_rows:
+            cursor.execute(f"""
+              SELECT g.show_id,g.name,g.people FROM ({details}) g
+              LEFT JOIN app_healthmetricreview r
+                ON r.kind='director' AND r.subject=g.subject AND r.fingerprint=g.fingerprint
+              WHERE r.id IS NULL AND NOT g.auto_deferred
+            """, [roles, roles])
+            counts = cursor.fetchall()
+        else:
+            counts = reviewed_group_counts('director', details, [roles, roles])
         cursor.execute("DROP TABLE health_director_candidates")
         return counts
 
