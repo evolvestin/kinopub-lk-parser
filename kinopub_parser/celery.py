@@ -12,7 +12,14 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'kinopub_parser.settings')
 def load_worker_runtime_settings(**kwargs):
     from app.runtime_config import load_runtime_settings
 
-    load_runtime_settings()
+    try:
+        load_runtime_settings()
+    except RuntimeError as exc:
+        # A cursor iterator can be interrupted while the worker is starting.
+        # Retry this specific generator failure before accepting tasks.
+        if not isinstance(exc.__cause__, StopIteration):
+            raise
+        load_runtime_settings()
 
 
 @beat_init.connect
