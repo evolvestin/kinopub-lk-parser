@@ -13,7 +13,7 @@ def run_fast_person_link_check(check):
     """Run each independent diagnostic with the report's statement timeout."""
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("SET LOCAL jit = off")
-        cursor.execute("SET LOCAL max_parallel_workers_per_gather = 0")
+        cursor.execute("SET LOCAL enable_parallel_hash = off")
         return check()
 
 
