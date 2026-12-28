@@ -14,6 +14,18 @@ from app.services.tmdb_client import TMDBClient, safe_tmdb_error
 from shared.constants import SERIES_TYPES
 
 
+def can_reassign_identity(owner, linked, details):
+    """Require corroboration before moving a wrongly assigned direct identity."""
+    imdb = (details.get('external_ids') or {}).get('imdb_id')
+    if imdb and linked.imdb_id and linked.imdb_id != imdb:
+        return False
+    confirmed_imdb = bool(imdb and linked.imdb_id == imdb and owner.imdb_id != imdb)
+    date = details.get('first_air_date') or ''
+    remote_year = int(date[:4]) if date[:4].isdigit() else None
+    distinct_year = bool(remote_year and owner.year and abs(owner.year - remote_year) > 1)
+    return confirmed_imdb or distinct_year
+
+
 class Command(BaseCommand):
     help = 'Recheck conflicting verified series links against TMDB title evidence.'
 
@@ -67,7 +79,7 @@ class Command(BaseCommand):
                 elif linked_matches and not owner_matches and len(owners) == 1:
                     imdb = (details.get('external_ids') or {}).get('imdb_id')
                     owner = owners[0]
-                    if not imdb or link.show.imdb_id != imdb or owner.imdb_id == imdb:
+                    if not can_reassign_identity(owner, link.show, details):
                         totals['unresolved'] += 1
                         continue
                     if options['apply']:
@@ -78,8 +90,13 @@ class Command(BaseCommand):
                             current = {show.pk: show for show in locked}
                             if (len(current) != 2 or current[owner.pk].tmdb_id != link.tmdb_id
                                     or current[link.show_id].tmdb_id is not None
-                                    or current[link.show_id].imdb_id != imdb
-                                    or current[owner.pk].imdb_id == imdb
+                                    or current[link.show_id].imdb_id != link.show.imdb_id
+                                    or current[owner.pk].year != owner.year
+                                    or current[owner.pk].title != owner.title
+                                    or current[owner.pk].original_title != owner.original_title
+                                    or current[link.show_id].title != link.show.title
+                                    or current[link.show_id].original_title != link.show.original_title
+                                    or current[link.show_id].year != link.show.year
                                     or not SeriesTmdbLink.objects.filter(pk=link.pk, title_verified=True).exists()):
                                 totals['unresolved'] += 1
                                 continue
