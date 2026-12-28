@@ -3,9 +3,9 @@ from django.test import TestCase
 from datetime import timedelta
 from django.utils import timezone
 
-from app.models import HealthMetricReview, Person, Show, ShowCrew
+from app.models import HealthMetricReview, Person, Show, ShowCrew, SeriesParticipation, SeriesPersonIdentity
 from app.services.health_metric_reviews import director_groups, person_fingerprint, series_groups
-from app.services.metrics import calculate_unused_persons_metric
+from app.services.metrics import _unused_persons_queryset, calculate_unused_persons_metric
 from app.services.person_link_health import calculate_same_name_director_candidates_metric
 from app.services.series_duplicate_health import calculate_series_duplicate_candidates
 
@@ -68,3 +68,16 @@ class HealthMetricReviewTests(TestCase):
         self.assertEqual((result['value'], result['excluded']), (0, 1))
         Person.objects.filter(pk=b.pk).update(kp_photo_url=a.kp_photo_url)
         self.assertEqual(calculate_same_name_director_candidates_metric()[0]['value'], 1)
+
+    def test_unused_count_matches_source_relationships(self):
+        show = Show.objects.create(title='Series', type='Series', tmdb_id=10)
+        crew = Person.objects.create(name='Crew')
+        alias = Person.objects.create(name='Alias', master_person=crew)
+        credit = ShowCrew.objects.create(show=show, person=alias, profession='Director')
+        ShowCrew.objects.filter(pk=credit.pk).update(canonical_person_id=None)
+        episode = Person.objects.create(name='Episode')
+        linked = Person.objects.create(name='Linked')
+        SeriesParticipation.objects.create(show=show, person=episode, role='director', source='tmdb')
+        SeriesPersonIdentity.objects.create(tmdb_person=episode, local_person=linked, evidence_url='https://example.org')
+        Person.objects.create(name='Unused')
+        self.assertEqual(calculate_unused_persons_metric()[0]['value'], _unused_persons_queryset().count())

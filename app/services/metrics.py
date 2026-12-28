@@ -120,7 +120,7 @@ def metrics_statement_timeout():
 
 
 @contextmanager
-def _heavy_metric_query(value):
+def _heavy_metric_query(value, timeout_ms=HEAVY_METRIC_AGGREGATE_TIMEOUT_MS):
     """Give one large metric aggregate bounded memory and execution time."""
     with transaction.atomic():
         with connection.cursor() as cursor:
@@ -131,7 +131,7 @@ def _heavy_metric_query(value):
             cursor.execute("SELECT set_config('work_mem', %s, true)", [value])
             cursor.execute(
                 "SELECT set_config('statement_timeout', %s, true)",
-                [str(HEAVY_METRIC_AGGREGATE_TIMEOUT_MS)],
+                [str(timeout_ms)],
             )
             yield cursor
             cursor.execute(
@@ -2057,19 +2057,16 @@ def get_tmdb_missing_durations_list(show_type: str):
 
 
 def calculate_unused_persons_metric():
-    with _heavy_metric_query(UNUSED_PERSON_METRIC_WORK_MEM) as cursor:
-        # Parallel hash joins allocate dynamic shared memory in /dev/shm.
-        # The container may have a much smaller shm limit than PostgreSQL's
-        # work_mem. Keep this fresh diagnostic in the leader process.
-        cursor.execute("SELECT current_setting('max_parallel_workers_per_gather'), current_setting('jit')")
-        previous_parallel, previous_jit = cursor.fetchone()
-        cursor.execute("SET LOCAL max_parallel_workers_per_gather = 0")
+    with _heavy_metric_query(UNUSED_PERSON_METRIC_WORK_MEM, timeout_ms=900_000) as cursor:
+        # Parallel hash joins can exhaust the container's /dev/shm.
+        cursor.execute("SELECT current_setting('max_parallel_workers_per_gather'), current_setting('jit'), current_setting('enable_parallel_hash')")
+        previous_parallel, previous_jit, previous_parallel_hash = cursor.fetchone()
+        cursor.execute("SET LOCAL max_parallel_workers_per_gather = 2")
+        cursor.execute("SET LOCAL enable_parallel_hash = off")
         cursor.execute("SET LOCAL jit = off")
-        from django.db.models import Count
-        from app.services.health_metric_reviews import person_review_query
-        queryset, excluded = person_review_query(_unused_persons_queryset())
-        counts = queryset.aggregate(total=Count('pk'), reviewed=Count('pk', filter=excluded))
-        unused_count = counts['total'] - counts['reviewed']
+        from app.services.health_metric_reviews import unused_review_counts
+        counts = unused_review_counts()
         cursor.execute("SELECT set_config('max_parallel_workers_per_gather', %s, true)", [previous_parallel])
         cursor.execute("SELECT set_config('jit', %s, true)", [previous_jit])
-    return [{'name': 'Без ролей', 'value': unused_count, 'excluded': counts['reviewed']}]
+        cursor.execute("SELECT set_config('enable_parallel_hash', %s, true)", [previous_parallel_hash])
+    return [{'name': 'Без ролей', **counts}]

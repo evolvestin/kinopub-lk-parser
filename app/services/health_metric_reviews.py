@@ -35,9 +35,75 @@ def person_review_query(queryset):
     return queryset, excluded
 
 
+def unused_review_counts():
+    """Compute trusted episode owners once for this fresh diagnostic."""
+    from app.models import ShowCrew
+
+    null_canonical = ShowCrew.objects.filter(canonical_person__isnull=True).exists()
+    fallback = """
+      UNION
+      SELECT coalesce(p.master_person_id,p.id) FROM app_showcrew c
+        JOIN app_person p ON p.id=c.person_id WHERE c.canonical_person_id IS NULL
+    """ if null_canonical else ''
+    with connection.cursor() as cursor:
+        cursor.execute(f"""
+          WITH episode_people AS MATERIALIZED (
+            SELECT DISTINCT c.person_id FROM app_seriesparticipation c
+            JOIN app_show s ON s.id=c.show_id
+            LEFT JOIN app_seriestmdblink l ON l.show_id=s.id
+            WHERE c.role<>'' AND c.source<>'' AND
+              (c.source NOT IN ('tmdb','tmdb_episode') OR s.tmdb_id IS NOT NULL OR l.title_verified)
+          ), episode_roots AS MATERIALIZED (
+            SELECT coalesce(p.master_person_id,p.id) AS id FROM episode_people e
+              JOIN app_person p ON p.id=e.person_id
+            UNION
+            SELECT coalesce(p.master_person_id,p.id) FROM episode_people e
+              JOIN app_seriespersonidentity i ON i.tmdb_person_id=e.person_id
+              JOIN app_person p ON p.id=i.local_person_id
+          ), crew_roots AS MATERIALIZED (
+            SELECT DISTINCT canonical_person_id AS id FROM app_showcrew
+              WHERE canonical_person_id IS NOT NULL
+            {fallback}
+          ), candidate_ids AS MATERIALIZED (
+            SELECT p.id, p.name, p.en_name, p.tmdb_id, p.kinopoisk_person_id,
+                   p.kp_photo_url, p.tmdb_photo_url, p.master_person_id, p.created_at
+            FROM app_person p
+            LEFT JOIN crew_roots c ON c.id=p.id
+            LEFT JOIN episode_roots e ON e.id=p.id
+            WHERE p.master_person_id IS NULL AND coalesce(c.id,-1)=-1 AND coalesce(e.id,-1)=-1
+          ), candidates AS (
+            SELECT p.id, (
+              (r.id IS NOT NULL AND r.fingerprint = CASE WHEN r.id IS NOT NULL THEN
+                md5(jsonb_build_array(p.name,p.en_name,p.tmdb_id,p.kinopoisk_person_id,
+                    p.kp_photo_url,p.tmdb_photo_url,p.master_person_id)::text) END)
+              OR (p.tmdb_id IS NULL AND p.kinopoisk_person_id IS NULL
+                  AND coalesce(p.kp_photo_url,'')='' AND coalesce(p.tmdb_photo_url,'')=''
+                  AND p.created_at < now() - interval '30 days')
+            ) AS deferred
+            FROM candidate_ids p
+            LEFT JOIN app_healthmetricreview r
+              ON r.kind='unused_person' AND r.subject=p.id::text
+          )
+          SELECT count(*) FILTER (WHERE NOT coalesce(deferred,false)),
+                 count(*) FILTER (WHERE deferred) FROM candidates
+        """)
+        value, excluded = cursor.fetchone()
+    return {'value': value, 'excluded': excluded}
+
+
 DIRECTOR_GROUPS = """
     WITH candidates AS MATERIALIZED (
-      SELECT c.show_id, lower(btrim(p.name)) AS name, array_agg(DISTINCT p.id ORDER BY p.id) AS people,
+      SELECT c.show_id, lower(btrim(p.name)) AS name
+      FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
+      WHERE (c.profession=ANY(%s) OR c.en_profession=ANY(%s))
+        AND nullif(btrim(p.name),'') IS NOT NULL
+        {scope}
+      GROUP BY c.show_id, lower(btrim(p.name)) HAVING count(DISTINCT coalesce(p.master_person_id,p.id))>1
+    )
+    SELECT g.show_id,g.name,e.people,e.auto_deferred,md5(jsonb_build_array(g.show_id,g.name)::text) AS subject,
+      e.fingerprint
+    FROM candidates g CROSS JOIN LATERAL (
+      SELECT array_agg(DISTINCT p.id ORDER BY p.id) AS people,
         (count(DISTINCT p.id)=count(DISTINCT coalesce(p.master_person_id,p.id))
          AND count(DISTINCT p.kinopoisk_person_id)=
              count(DISTINCT CASE WHEN p.kinopoisk_person_id IS NOT NULL THEN p.id END)
@@ -46,22 +112,15 @@ DIRECTOR_GROUPS = """
          AND (count(DISTINCT p.tmdb_id)=count(DISTINCT p.id)
            OR (count(DISTINCT p.kinopoisk_person_id)=count(DISTINCT p.id)
                AND count(DISTINCT nullif(p.kp_photo_url,''))=count(DISTINCT p.id)))
-        ) AS auto_deferred
-      FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
-      WHERE (c.profession=ANY(%s) OR c.en_profession=ANY(%s))
-        AND nullif(btrim(p.name),'') IS NOT NULL
-        {scope}
-      GROUP BY c.show_id, lower(btrim(p.name)) HAVING count(DISTINCT coalesce(p.master_person_id,p.id))>1
-    )
-    SELECT g.show_id,g.name,g.people,g.auto_deferred,md5(jsonb_build_array(g.show_id,g.name)::text) AS subject,
-      (SELECT md5(string_agg(DISTINCT jsonb_build_array(p.id,p.master_person_id,p.tmdb_id,
+        ) AS auto_deferred,
+        md5(string_agg(DISTINCT jsonb_build_array(p.id,p.master_person_id,p.tmdb_id,
         p.kinopoisk_person_id,p.kp_photo_url,p.tmdb_photo_url)::text,'|' ORDER BY
         jsonb_build_array(p.id,p.master_person_id,p.tmdb_id,p.kinopoisk_person_id,
-                          p.kp_photo_url,p.tmdb_photo_url)::text))
-       FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
-       WHERE c.show_id=g.show_id AND lower(btrim(p.name))=g.name
-         AND (c.profession=ANY(%s) OR c.en_profession=ANY(%s))) AS fingerprint
-    FROM candidates g
+                          p.kp_photo_url,p.tmdb_photo_url)::text)) AS fingerprint
+      FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
+      WHERE c.show_id=g.show_id AND lower(btrim(p.name))=g.name
+        AND (c.profession=ANY(%s) OR c.en_profession=ANY(%s))
+    ) e
 """
 
 SERIES_GROUPS = """
