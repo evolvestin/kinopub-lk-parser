@@ -140,3 +140,16 @@ class SeriesParticipationTests(TestCase):
         self.assertEqual(sync_tmdb_series_participation(limit=1, workers=1)['stored'], 0)
         self.assertTrue(SeriesParticipationScan.objects.filter(show=self.show, available=True).exists())
         self.assertEqual(client.return_value.get_series_aggregate_credits.call_count, 1)
+
+    @patch('app.services.tmdb_series_participation.cache')
+    @patch('app.services.tmdb_series_participation.TMDBClient')
+    def test_finished_series_with_pending_episode_stays_in_queue(self, client, cache):
+        cache.add.return_value = True
+        Show.objects.filter(pk=self.show.pk).update(status='Finished')
+        SeriesParticipationScan.objects.create(show=self.show, source='tmdb', available=False)
+        self.assertEqual(sync_tmdb_series_participation(limit=1, workers=1)['unavailable'], 0)
+        SeriesParticipationScan.objects.create(
+            show=self.show, source='tmdb_episode', episode_data={'pending': True},
+        )
+        self.assertEqual(sync_tmdb_series_participation(limit=1, workers=1)['unavailable'], 1)
+        client.assert_not_called()

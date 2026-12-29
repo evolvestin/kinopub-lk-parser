@@ -18,7 +18,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from redis import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -33,7 +33,9 @@ from app.models import (
     Show,
     SiteMetric,
     TaskRun,
+    ViewHistory,
     ViewUser,
+    WishlistItem,
     WebAppAnalyticsEvent,
     UserStatsAggregate,
 )
@@ -1319,6 +1321,17 @@ def send_view_confirmation_task(telegram_id, show_title, season=None, episode=No
     sender.send_message_to_user(telegram_id, message)
 
 
+def episode_recipients(show):
+    # Independent joins multiply every user's history by their wishlist size.
+    items = WishlistItem.objects.filter(show=show, is_active=True)
+    return ViewUser.objects.filter(
+        Exists(items.filter(user_id=OuterRef('pk')))
+        | Exists(items.filter(folder__user_id=OuterRef('pk')))
+        | Exists(ViewHistory.objects.filter(show=show, users=OuterRef('pk'))),
+        is_bot_active=True,
+    ).exclude(muted_notifications__show=show, muted_notifications__is_active=True)
+
+
 @shared_task
 @safe_execution
 def notify_new_episode_task(show_id, season, episode):
@@ -1327,16 +1340,7 @@ def notify_new_episode_task(show_id, season, episode):
     except Show.DoesNotExist:
         return
 
-    users = (
-        ViewUser.objects.filter(
-            Q(wishlist_items__show=show, wishlist_items__is_active=True)
-            | Q(wishlist_folders__items__show=show, wishlist_folders__items__is_active=True)
-            | Q(history__show=show),
-            is_bot_active=True,
-        )
-        .exclude(muted_notifications__show=show, muted_notifications__is_active=True)
-        .distinct()
-    )
+    users = episode_recipients(show)
 
     sender = TelegramSender()
 

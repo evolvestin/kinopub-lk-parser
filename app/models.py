@@ -195,6 +195,7 @@ class Person(BaseModel):
         verbose_name = 'Person'
         verbose_name_plural = 'Persons'
         indexes = [
+            models.Index(fields=['id'], condition=Q(is_photo_fetched=False), name='idx_person_photo_pending'),
             models.Index(fields=["id"], include=["name", "master_person"], name="idx_person_link_lookup"),
             models.Index(
                 fields=["kinopoisk_person_id", "id"],
@@ -671,6 +672,16 @@ class Show(BaseModel):
             ),
         ]
         indexes = [
+            models.Index(
+                fields=['id'],
+                condition=Q(type__in=SERIES_TYPES, tmdb_id__isnull=True, kinopoisk_url__isnull=False)
+                & ~Q(kinopoisk_url=''),
+                name='idx_series_link_queue',
+            ),
+            models.Index(
+                fields=['id'], include=['tmdb_id', 'status'],
+                condition=Q(type__in=SERIES_TYPES), name='idx_series_scan_queue',
+            ),
             models.Index(
                 fields=['id'],
                 include=['title', 'original_title', 'type', 'year', 'kinopub_id', 'tmdb_id'],

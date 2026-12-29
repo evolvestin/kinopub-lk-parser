@@ -36,8 +36,10 @@ def sync_tmdb_series_participation(limit=200, workers=16):
             Show.objects.filter(Q(tmdb_id__isnull=False) | Q(series_tmdb_link__title_verified=True),
                                 type__in=SERIES_TYPES)
             .filter(Exists(ShowCrew.objects.filter(show_id=OuterRef('pk'))))
-            .filter(~Q(status='Finished') | ~Exists(any_scan) | Exists(pending))
-            .filter(~Exists(scans) | Exists(pending)).select_related('series_tmdb_link').order_by('pk')[:limit]
+            .filter(Exists(pending) | (~Exists(scans) & (~Q(status='Finished') | ~Exists(any_scan))))
+            .select_related('series_tmdb_link')
+            .only('id', 'tmdb_id', 'series_tmdb_link__tmdb_id')
+            .order_by('pk')[:limit]
         )
 
         def external_id(show):
