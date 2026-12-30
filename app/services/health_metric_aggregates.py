@@ -6,7 +6,7 @@ def _refresh_director_summaries(cursor):
     from app.services.health_metric_reviews import director_groups
     from shared.constants import DIRECTOR_ROLES
 
-    cursor.execute("SELECT id,show_id FROM app_health_director_dirty ORDER BY id")
+    cursor.execute("SELECT id,show_id FROM app_health_director_dirty ORDER BY id LIMIT 2000")
     work = cursor.fetchall()
     if not work:
         return
@@ -69,6 +69,10 @@ def refresh_health_metric_aggregates():
             return False
     try:
         with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SET LOCAL max_parallel_workers_per_gather=0")
+            cursor.execute("SET LOCAL jit=off")
+            cursor.execute("SET LOCAL work_mem='32MB'")
+            cursor.execute("SET LOCAL statement_timeout='900s'")
             cursor.execute("SELECT EXISTS(SELECT 1 FROM app_health_metric_dirty)")
             if cursor.fetchone()[0]:
                 cursor.execute("""
@@ -78,9 +82,13 @@ def refresh_health_metric_aggregates():
             _refresh_director_summaries(cursor)
         from app.services.health_metric_reviews import unused_review_counts
         with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute("SELECT id FROM app_health_metric_dirty ORDER BY id")
+            cursor.execute("SET LOCAL max_parallel_workers_per_gather=0")
+            cursor.execute("SET LOCAL jit=off")
+            cursor.execute("SET LOCAL work_mem='32MB'")
+            cursor.execute("SET LOCAL statement_timeout='900s'")
+            cursor.execute("SELECT id FROM app_health_metric_dirty ORDER BY id LIMIT 2000")
             dirty_ids = [row[0] for row in cursor.fetchall()]
-            cursor.execute("SELECT id,person_id FROM app_health_person_dirty ORDER BY id")
+            cursor.execute("SELECT id,person_id FROM app_health_person_dirty ORDER BY id LIMIT 2000")
             person_work = cursor.fetchall()
             cursor.execute("SELECT updated_at FROM app_health_metric_aggregate WHERE metric='unused_expiry_watermark'")
             watermark = cursor.fetchone()
@@ -122,7 +130,11 @@ def refresh_health_metric_aggregates():
             cursor.execute("DELETE FROM app_health_metric_dirty WHERE id=ANY(%s)", [dirty_ids])
             cursor.execute("DELETE FROM app_health_person_dirty WHERE id=ANY(%s)", [[row[0] for row in person_work]])
         with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute("SELECT id,kp_id FROM app_health_kp_dirty ORDER BY id")
+            cursor.execute("SET LOCAL max_parallel_workers_per_gather=0")
+            cursor.execute("SET LOCAL jit=off")
+            cursor.execute("SET LOCAL work_mem='32MB'")
+            cursor.execute("SET LOCAL statement_timeout='900s'")
+            cursor.execute("SELECT id,kp_id FROM app_health_kp_dirty ORDER BY id LIMIT 2000")
             work = cursor.fetchall()
             cursor.execute("SELECT count(*) FROM app_health_metric_aggregate WHERE metric='kp_person_ids'")
             initialized = cursor.fetchone()[0] == 1
@@ -150,7 +162,14 @@ def refresh_health_metric_aggregates():
                     ON CONFLICT(metric) DO UPDATE SET value=EXCLUDED.value,updated_at=now()
                 """)
             cursor.execute("DELETE FROM app_health_kp_dirty WHERE id=ANY(%s)", [[row[0] for row in work]])
-        return True
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT EXISTS(SELECT 1 FROM app_health_director_dirty)
+                  OR EXISTS(SELECT 1 FROM app_health_person_dirty)
+                  OR EXISTS(SELECT 1 FROM app_health_kp_dirty)
+                  OR EXISTS(SELECT 1 FROM app_health_metric_dirty)
+            """)
+            return not cursor.fetchone()[0]
     finally:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_unlock(726391, 150)")

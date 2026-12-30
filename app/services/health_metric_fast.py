@@ -95,13 +95,14 @@ def calculate_no_countries_metric_fast():
 
 
 def calculate_duplicate_photo_urls_metric_fast():
-    return calculate_duplicate_photo_urls_metric()
+    return duplicate_photos()
 
 
 def calculate_unused_persons_metric_fast():
     return unused_persons()
 
 
+from app.services.health_remaining_groups import duplicate_photos, series_candidates, shared_series_tmdb_ids
 from app.services.health_metric_aggregates import (
     director_links, director_candidates, kp_person_ids, unused_persons,
 )
@@ -115,8 +116,8 @@ FAST_PERSON_LINK_HEALTH_CHECKS = tuple(
 
 FAST_HEALTH_DATA_CHECKS = (
     *FAST_PERSON_LINK_HEALTH_CHECKS,
-    ('Возможные дубли сериалов', calculate_series_duplicate_candidates, 'value'),
-    ('Повторяющиеся TMDB ID сериалов', calculate_shared_series_tmdb_ids, 'value'),
+    ('Возможные дубли сериалов', series_candidates, 'value'),
+    ('Повторяющиеся TMDB ID сериалов', shared_series_tmdb_ids, 'value'),
     ('Нет рейтинга KP', calculate_missing_kp_metric_fast, 'value'),
     ('Нет рейтинга IMDb', calculate_missing_imdb_metric_fast, 'value'),
     ('KinoPub без года', calculate_missing_year_metric_fast, 'value'),

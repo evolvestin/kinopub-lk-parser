@@ -148,13 +148,14 @@ def _adjust_duplicate_group_totals(old_tmdb, old_kp, new_tmdb, new_kp, cursor):
     )
 
 
-def refresh_dirty_person_photo_groups(batch_size=2000, force=False):
+def refresh_dirty_person_photo_groups(batch_size=2000, force=False, max_rows=None):
     if not force and not person_photo_metric_summary_ready():
         return 0
 
     started_at = time.monotonic()
     processed = 0
-    while True:
+    while max_rows is None or processed < max_rows:
+        limit = batch_size if max_rows is None else min(batch_size, max_rows - processed)
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -166,7 +167,7 @@ def refresh_dirty_person_photo_groups(batch_size=2000, force=False):
                     )
                     RETURNING source, photo_url
                     ''',
-                    [batch_size],
+                    [limit],
                 )
                 dirty = cursor.fetchall()
                 if not dirty:

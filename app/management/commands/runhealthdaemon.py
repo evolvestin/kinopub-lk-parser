@@ -16,7 +16,7 @@ from app.utils import update_heartbeat
 
 logger = logging.getLogger(__name__)
 HEARTBEAT_SERVICE = 'health-monitor'
-HEALTH_METRIC_REFRESH_BATCH_SIZE = 20_000
+HEALTH_METRIC_REFRESH_BATCH_SIZE = 2000
 LAST_PG_STATS_CLEANUP_DATE = None
 
 
@@ -32,7 +32,7 @@ def _refresh_health_metric_aggregates():
             max_rows=HEALTH_METRIC_REFRESH_BATCH_SIZE,
         )
         refresh_dirty_person_metric_summaries()
-        refresh_dirty_person_photo_groups()
+        refresh_dirty_person_photo_groups(batch_size=1000, max_rows=2000)
     except Exception:
         logger.exception('Could not refresh dirty health metric aggregates.')
     finally:

@@ -160,6 +160,7 @@ services:
 
   celery-metrics:
     build: .
+    cpus: 1.0
     command: celery -A kinopub_parser worker -l INFO --concurrency=1 --max-tasks-per-child=10 -Q metrics
     restart: unless-stopped
     env_file: .env

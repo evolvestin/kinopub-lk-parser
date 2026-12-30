@@ -76,3 +76,21 @@ the totals. Changes arriving during refresh remain queued. Time-based review
 expiry is processed using a timestamp watermark. Initial bootstrap and catalog
 truncation require a full rebuild. Director review changes also invalidate the
 director summaries for a full rebuild.
+
+### Series and photo groups
+
+Public fast health maintains series candidate counts by normalized title,
+original title, type and year. Shared series TMDB IDs use direct and verified
+linked identities, with an index for dirty-ID lookups. Changes to reviews invalidate the matching
+group. KP photo groups include all duplicate root-person URLs, including
+resolved TMDB identities. TMDB photo counts use the existing unresolved-photo
+summary. The worker processes at most 1,000 queued keys per run. Reports retain
+the previous result while work remains queued. The health monitor limits
+photo refresh batches to 2,000 keys per cycle. Initial bootstrap scans the
+source tables once. Group refresh disables parallel query workers and limits
+work_mem locally to 32 MB.
+
+The metrics Celery worker is limited to one CPU in Compose. PostgreSQL runs
+these refresh queries without parallel workers and with a per-operation work_mem
+limit. Initial backfill can still scan the catalogue and should be monitored
+for database I/O during deployment.
