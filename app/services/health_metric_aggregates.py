@@ -11,39 +11,43 @@ def _refresh_director_summaries(cursor):
     if not work:
         return
     ids = {row[1] for row in work}
-    if 0 in ids:
-        cursor.execute("SELECT DISTINCT show_id FROM app_showcrew UNION SELECT show_id FROM app_health_director_summary")
-        ids = {row[0] for row in cursor.fetchall()}
-    ids = list(ids)
+    full = 0 in ids
     roles = list(DIRECTOR_ROLES)
-    for start in range(0, len(ids), 1000):
-        batch = ids[start:start+1000]
-        cursor.execute("DELETE FROM app_health_director_summary WHERE show_id=ANY(%s)", [batch])
-        cursor.execute("""
-            SELECT show_id,count(*) FROM (
+    if full:
+        cursor.execute("DELETE FROM app_health_director_summary")
+        batches = [None]
+    else:
+        ids = list(ids)
+        batches = [ids[start:start+1000] for start in range(0, len(ids), 1000)]
+    for batch in batches:
+        if batch is not None:
+            cursor.execute("DELETE FROM app_health_director_summary WHERE show_id=ANY(%s)", [batch])
+            # Small dirty-key batches must use the show_id index.
+            cursor.execute("SET LOCAL enable_seqscan=off")
+        scope = "" if batch is None else "AND c.show_id=ANY(%s)"
+        params = [roles, roles] + ([] if batch is None else [batch])
+        cursor.execute(f"""
+            INSERT INTO app_health_director_summary(show_id,links,candidates,excluded)
+            SELECT show_id,count(*),0,0 FROM (
               SELECT c.show_id,coalesce(p.master_person_id,c.canonical_person_id,p.id)
               FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
-              WHERE c.show_id=ANY(%s) AND (c.profession=ANY(%s) OR c.en_profession=ANY(%s))
+              WHERE (c.profession=ANY(%s) OR c.en_profession=ANY(%s)) {scope}
               GROUP BY 1,2 HAVING count(DISTINCT c.person_id)>1
             ) groups GROUP BY show_id
-        """, [batch, roles, roles])
-        links = dict(cursor.fetchall())
+        """, params)
         sql, params = director_groups(batch)
         cursor.execute(f"""
-            SELECT g.show_id,
+            INSERT INTO app_health_director_summary(show_id,links,candidates,excluded)
+            SELECT g.show_id,0,
               count(*) FILTER (WHERE r.id IS NULL AND NOT g.auto_deferred),
               count(*) FILTER (WHERE r.id IS NOT NULL OR g.auto_deferred)
             FROM ({sql}) g LEFT JOIN app_healthmetricreview r
               ON r.kind='director' AND r.subject=g.subject AND r.fingerprint=g.fingerprint
             GROUP BY g.show_id
+            ON CONFLICT(show_id) DO UPDATE SET candidates=EXCLUDED.candidates,excluded=EXCLUDED.excluded
         """, params)
-        candidates = {show: (value, excluded) for show,value,excluded in cursor.fetchall()}
-        rows = [(show, links.get(show,0), *candidates.get(show,(0,0)))
-                for show in links.keys() | candidates.keys()]
-        cursor.executemany("""
-            INSERT INTO app_health_director_summary(show_id,links,candidates,excluded)
-            VALUES (%s,%s,%s,%s)
-        """, rows)
+        if batch is not None:
+            cursor.execute("SET LOCAL enable_seqscan=on")
     cursor.execute("DELETE FROM app_health_director_dirty WHERE id=ANY(%s)", [[row[0] for row in work]])
     cursor.execute("SELECT coalesce(sum(links),0),coalesce(sum(candidates),0),coalesce(sum(excluded),0) FROM app_health_director_summary")
     links, candidates, excluded = cursor.fetchone()
