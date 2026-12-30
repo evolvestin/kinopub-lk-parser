@@ -170,29 +170,39 @@ def staged_director_counts(*, audit_rows=False):
     roles = list(DIRECTOR_ROLES)
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("""
+          CREATE TEMP TABLE health_director_source ON COMMIT DROP AS
+          SELECT show_id, person_id FROM app_showcrew
+          WHERE profession=ANY(%s) OR en_profession=ANY(%s)
+        """, [roles, roles])
+        cursor.execute("CREATE INDEX ON health_director_source (show_id, person_id)")
+        cursor.execute("ANALYZE health_director_source")
+        cursor.execute("""
           CREATE TEMP TABLE health_director_candidates ON COMMIT DROP AS
           SELECT c.show_id, lower(btrim(p.name)) AS name
-          FROM app_showcrew c JOIN app_person p ON p.id=c.person_id
-          WHERE (c.profession=ANY(%s) OR c.en_profession=ANY(%s))
-            AND nullif(btrim(p.name),'') IS NOT NULL
+          FROM health_director_source c JOIN app_person p ON p.id=c.person_id
+          WHERE nullif(btrim(p.name),'') IS NOT NULL
           GROUP BY c.show_id, lower(btrim(p.name))
           HAVING count(DISTINCT coalesce(p.master_person_id,p.id))>1
-        """, [roles, roles])
+        """)
         cursor.execute("ANALYZE health_director_candidates")
         # Reuse the identity/fingerprint logic with the freshly staged keys.
         details = DIRECTOR_GROUPS[DIRECTOR_GROUPS.index('    SELECT g.show_id'):]
         details = details.replace('FROM candidates g', 'FROM health_director_candidates g')
+        # Reuse the same filtered credits for each candidate's fingerprint.
+        details = details.replace('FROM app_showcrew c', 'FROM health_director_source c')
+        details = details.replace('AND (c.profession=ANY(%s) OR c.en_profession=ANY(%s))', '')
+
         if audit_rows:
             cursor.execute(f"""
               SELECT g.show_id,g.name,g.people FROM ({details}) g
               LEFT JOIN app_healthmetricreview r
                 ON r.kind='director' AND r.subject=g.subject AND r.fingerprint=g.fingerprint
               WHERE r.id IS NULL AND NOT g.auto_deferred
-            """, [roles, roles])
+            """)
             counts = cursor.fetchall()
         else:
-            counts = reviewed_group_counts('director', details, [roles, roles])
-        cursor.execute("DROP TABLE health_director_candidates")
+            counts = reviewed_group_counts('director', details, [])
+        cursor.execute("DROP TABLE health_director_candidates, health_director_source")
         return counts
 
 

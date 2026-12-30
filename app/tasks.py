@@ -1435,3 +1435,25 @@ def enrich_tmdb_shows_task(limit: int = 9000):
     if catalog_acquired and rating_acquired:
         invalidate_duplicate_photo_urls_cache()
         queue_site_metrics_snapshot()
+
+
+@shared_task(name='app.tasks.refresh_public_health_report_task', time_limit=7200, soft_time_limit=6900, ignore_result=True)
+def refresh_public_health_report_task():
+    """Refresh the public health report outside the web worker."""
+    import uuid
+    from django.core.cache import cache
+    from app.health_api import (
+        FAST_HEALTH_CACHE_KEY, FAST_HEALTH_CACHE_RETENTION_SECONDS,
+        FAST_HEALTH_LOCK_KEY, FAST_HEALTH_REFRESH_LOCK_SECONDS,
+        _collect_fast_health_report,
+    )
+
+    token = uuid.uuid4().hex
+    if not cache.add(FAST_HEALTH_LOCK_KEY, token, timeout=FAST_HEALTH_REFRESH_LOCK_SECONDS):
+        return
+    try:
+        report = _collect_fast_health_report()
+        cache.set(FAST_HEALTH_CACHE_KEY, report, timeout=FAST_HEALTH_CACHE_RETENTION_SECONDS)
+    finally:
+        if cache.get(FAST_HEALTH_LOCK_KEY) == token:
+            cache.delete(FAST_HEALTH_LOCK_KEY)

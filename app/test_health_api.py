@@ -31,3 +31,36 @@ class HealthReportResponseTests(SimpleTestCase):
         report = _collect_fast_health_report()
         self.assertEqual(report['metrics'], {'problem': 2})
         self.assertEqual(report['metric_errors'], ['fast_metric_aggregate'])
+
+
+class PublicHealthBackgroundTests(SimpleTestCase):
+    @patch('app.health_api.cache')
+    def test_missing_report_returns_503_without_computing(self, cache):
+        from django.test import RequestFactory
+        from app.health_api import public_fast_health
+        cache.get.return_value = None
+        with patch('app.health_api._collect_fast_health_report') as collect:
+            response = public_fast_health(RequestFactory().get('/health/'))
+        self.assertEqual(response.status_code, 503)
+        collect.assert_not_called()
+
+    @patch('app.health_api.cache')
+    def test_stale_report_is_served_without_computing(self, cache):
+        from django.test import RequestFactory
+        from app.health_api import public_fast_health
+        cache.get.return_value = {
+            'cached_at': (timezone.now() - timedelta(minutes=25)).isoformat(),
+            'metrics': {},
+        }
+        with patch('app.health_api._collect_fast_health_report') as collect:
+            response = public_fast_health(RequestFactory().get('/health/'))
+        self.assertTrue(json.loads(response.content)['cache']['stale'])
+        collect.assert_not_called()
+
+    @patch('app.health_api._collect_fast_health_report')
+    @patch('django.core.cache.cache')
+    def test_task_skips_when_locked(self, cache, collect):
+        from app.tasks import refresh_public_health_report_task
+        cache.add.return_value = False
+        refresh_public_health_report_task.run()
+        collect.assert_not_called()

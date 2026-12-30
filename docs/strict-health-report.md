@@ -56,3 +56,9 @@ aggregate rows instead of counting source events at report time.
 
 The fast JSON response also includes `errors_24h_count` and
 `site_activity_24h` (`sessions`, `pageviews`, and `average_active_seconds`).
+
+## Public health and analytics
+
+The public health response includes catalogue analytics consumed by AssetHub. Preserve these metrics and their meanings. The HTTP handler must read a completed report and must never execute catalogue scans. Refresh the report in a background task, expose its age, and monitor refresh failures and duration.
+
+The historical 20-minute TTL is a freshness setting, not an acceptable HTTP response or computation time. Investigate unexpectedly slow metrics using per-metric timings and PostgreSQL query plans. Avoid full catalogue scans where indexed or incrementally maintained data can provide equivalent results.

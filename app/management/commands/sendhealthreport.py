@@ -326,7 +326,7 @@ class Command(LoggableBaseCommand):
                             f'⚠️ Ошибка метрики {html_secure(label)}: {html_secure(e)}'
                         )
                     finally:
-                        log_metric_time = logger.info if mode == 'strict' else logger.debug
+                        log_metric_time = logger.info
                         log_metric_time(
                             'Health metric mode=%s name=%s seconds=%.3f value=%s',
                             mode,

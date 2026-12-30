@@ -454,6 +454,11 @@ CELERY_TASK_ROUTES = {
 }
 
 CELERY_BEAT_SCHEDULE = {
+    'refresh_public_health_report': {
+        'task': 'app.tasks.refresh_public_health_report_task',
+        'schedule': crontab(minute='*/20'),
+        'options': {'queue': 'metrics', 'expires': 1200},
+    },
     'expire_codes': {
         'task': 'app.tasks.expire_codes_task',
         'schedule': crontab(),  # Каждую минуту

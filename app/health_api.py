@@ -1,8 +1,6 @@
 """Public, cached endpoint for the fast service health report."""
 
 import json
-import time
-import uuid
 from datetime import datetime
 from io import StringIO
 
@@ -14,13 +12,11 @@ from django.views.decorators.http import require_GET
 
 
 FAST_HEALTH_CACHE_KEY = 'public_fast_health_report_v1'
-FAST_HEALTH_LOCK_KEY = f'{FAST_HEALTH_CACHE_KEY}:refresh_lock'
 FAST_HEALTH_CACHE_TTL_SECONDS = 20 * 60
 FAST_HEALTH_CACHE_RETENTION_SECONDS = 24 * 60 * 60
-# A fresh report can take longer than ten minutes on the production catalogue.
-# Keep concurrent requests from starting another full database scan.
+# The scheduled task owns the refresh lock. HTTP requests only read the report.
+FAST_HEALTH_LOCK_KEY = f'{FAST_HEALTH_CACHE_KEY}:task_lock'
 FAST_HEALTH_REFRESH_LOCK_SECONDS = 3 * 60 * 60
-FAST_HEALTH_REFRESH_WAIT_SECONDS = 6
 
 
 def _collect_fast_health_report():
@@ -101,55 +97,11 @@ def _response(report, *, stale=False):
 
 @require_GET
 def public_fast_health(request):
-    """Return the fast health report, refreshing it at most every 20 minutes."""
-    now = timezone.now()
+    """Serve the last completed report without running catalogue queries."""
     report = cache.get(FAST_HEALTH_CACHE_KEY)
     if report is not None:
-        age_seconds = _get_report_age(report, now)
-        if age_seconds < FAST_HEALTH_CACHE_TTL_SECONDS:
-            return _response(report)
-
-    lock_token = uuid.uuid4().hex
-    owns_lock = cache.add(
-        FAST_HEALTH_LOCK_KEY,
-        lock_token,
-        timeout=FAST_HEALTH_REFRESH_LOCK_SECONDS,
-    )
-    if owns_lock:
-        try:
-            report = _collect_fast_health_report()
-            cache.set(
-                FAST_HEALTH_CACHE_KEY,
-                report,
-                timeout=FAST_HEALTH_CACHE_RETENTION_SECONDS,
-            )
-            return _response(report)
-        except Exception:
-            if report is None:
-                report = cache.get(FAST_HEALTH_CACHE_KEY)
-            if report is not None:
-                return _response(report, stale=True)
-            return JsonResponse(
-                {'status': 'error', 'detail': 'Health report is temporarily unavailable.'},
-                status=503,
-            )
-        finally:
-            if cache.get(FAST_HEALTH_LOCK_KEY) == lock_token:
-                cache.delete(FAST_HEALTH_LOCK_KEY)
-
-    deadline = time.monotonic() + FAST_HEALTH_REFRESH_WAIT_SECONDS
-    while time.monotonic() < deadline:
-        time.sleep(0.1)
-        report = cache.get(FAST_HEALTH_CACHE_KEY)
-        if report is not None:
-            age_seconds = _get_report_age(report, timezone.now())
-            if age_seconds < FAST_HEALTH_CACHE_TTL_SECONDS:
-                return _response(report)
-
-    report = cache.get(FAST_HEALTH_CACHE_KEY)
-    if report is not None:
-        return _response(report, stale=True)
+        return _response(report)
     return JsonResponse(
-        {'status': 'error', 'detail': 'Health report refresh is already in progress.'},
+        {'status': 'error', 'detail': 'Health report is temporarily unavailable.'},
         status=503,
     )
