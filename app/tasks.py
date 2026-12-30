@@ -1452,6 +1452,9 @@ def refresh_public_health_report_task():
     if not cache.add(FAST_HEALTH_LOCK_KEY, token, timeout=FAST_HEALTH_REFRESH_LOCK_SECONDS):
         return
     try:
+        from app.services.health_metric_aggregates import refresh_health_metric_aggregates
+        if not refresh_health_metric_aggregates():
+            return
         report = _collect_fast_health_report()
         cache.set(FAST_HEALTH_CACHE_KEY, report, timeout=FAST_HEALTH_CACHE_RETENTION_SECONDS)
     finally:

@@ -50,7 +50,6 @@ table directly.
 
 Catalog tiles and detailed film cards continue to read their show data live.
 Crew on a film detail page is fetched for that one `show_id`; it is not a
-global aggregate and does not belong in this summary. Paginated person detail
-lists and health reports also keep their own fresh database queries. In
-particular, health-report checks must not use this summary or a cached global
-snapshot.
+global aggregate and does not belong in this summary. Paginated person detail lists retain their own queries. Public fast health uses
+its own health metric aggregates; strict reports retain independent source queries.
+Neither uses this global snapshot as a substitute for health metrics.

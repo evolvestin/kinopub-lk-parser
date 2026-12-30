@@ -35,7 +35,7 @@ def person_review_query(queryset):
     return queryset, excluded
 
 
-def unused_review_counts(*, audit_ids=False):
+def unused_review_counts(*, audit_ids=False, scope=None, store=False):
     """Compute trusted episode owners once for this fresh diagnostic."""
     from app.models import ShowCrew
 
@@ -46,11 +46,24 @@ def unused_review_counts(*, audit_ids=False):
         JOIN app_person p ON p.id=c.person_id WHERE c.canonical_person_id IS NULL
     """ if null_canonical else ''
     with transaction.atomic(), connection.cursor() as cursor:
+        if scope is not None:
+            cursor.execute("CREATE TEMP TABLE health_scope_aliases ON COMMIT DROP AS SELECT id FROM app_person WHERE id=ANY(%s) OR master_person_id=ANY(%s)", [scope, scope])
+            cursor.execute("CREATE UNIQUE INDEX ON health_scope_aliases(id)")
+            cursor.execute("ANALYZE health_scope_aliases")
+        def execute(sql):
+            if scope is not None:
+                sql = sql.replace("WHERE c.role<>''", """WHERE (c.person_id IN (SELECT id FROM health_scope_aliases)
+                    OR c.person_id IN (SELECT i.tmdb_person_id FROM app_seriespersonidentity i
+                      JOIN health_scope_aliases a ON a.id=i.local_person_id)) AND c.role<>''""")
+                sql = sql.replace("WHERE canonical_person_id IS NOT NULL", "WHERE canonical_person_id IS NOT NULL AND canonical_person_id IN (SELECT id FROM health_scope_aliases)")
+                sql = sql.replace("WHERE c.canonical_person_id IS NULL", "WHERE c.canonical_person_id IS NULL AND c.person_id IN (SELECT id FROM health_scope_aliases)")
+                sql = sql.replace("WHERE p.master_person_id IS NULL AND coalesce", "WHERE p.id IN (SELECT id FROM health_scope_aliases) AND p.master_person_id IS NULL AND coalesce")
+            cursor.execute(sql)
         selection = ("array_agg(id) FILTER (WHERE NOT coalesce(deferred,false)), "
                      "count(*) FILTER (WHERE deferred)" if audit_ids else
                      "count(*) FILTER (WHERE NOT coalesce(deferred,false)), "
                      "count(*) FILTER (WHERE deferred)")
-        cursor.execute("""
+        execute("""
           CREATE TEMP TABLE health_episode_roots ON COMMIT DROP AS
           WITH episode_people AS MATERIALIZED (
             SELECT DISTINCT c.person_id FROM app_seriesparticipation c
@@ -66,17 +79,21 @@ def unused_review_counts(*, audit_ids=False):
               JOIN app_seriespersonidentity i ON i.tmdb_person_id=e.person_id
               JOIN app_person p ON p.id=i.local_person_id
         """)
-        cursor.execute("CREATE UNIQUE INDEX ON health_episode_roots (id)")
-        cursor.execute("ANALYZE health_episode_roots")
-        cursor.execute(f"""
+        execute("CREATE UNIQUE INDEX ON health_episode_roots (id)")
+        execute("ANALYZE health_episode_roots")
+        execute(f"""
           CREATE TEMP TABLE health_crew_roots ON COMMIT DROP AS
             SELECT DISTINCT canonical_person_id AS id FROM app_showcrew
               WHERE canonical_person_id IS NOT NULL
             {fallback}
         """)
-        cursor.execute("CREATE UNIQUE INDEX ON health_crew_roots (id)")
-        cursor.execute("ANALYZE health_crew_roots")
-        cursor.execute(f"""
+        execute("CREATE UNIQUE INDEX ON health_crew_roots (id)")
+        execute("ANALYZE health_crew_roots")
+        final_selection = ("""INSERT INTO app_health_unused_summary(person_id,value,excluded)
+            SELECT id,count(*) FILTER (WHERE NOT coalesce(deferred,false)),
+              count(*) FILTER (WHERE deferred) FROM candidates GROUP BY id"""
+            if store else f"SELECT {selection} FROM candidates")
+        execute(f"""
           WITH candidate_ids AS MATERIALIZED (
             SELECT p.id, p.name, p.en_name, p.tmdb_id, p.kinopoisk_person_id,
                    p.kp_photo_url, p.tmdb_photo_url, p.master_person_id, p.created_at
@@ -99,10 +116,17 @@ def unused_review_counts(*, audit_ids=False):
               AND (r.reason<>'tmdb_no_eligible_catalog_credit'
                    OR r.reviewed_at >= now()-interval '30 days')
           )
-          SELECT {selection} FROM candidates
+          {final_selection}
         """)
+        if store:
+            execute("DROP TABLE health_crew_roots, health_episode_roots")
+            if scope is not None:
+                execute("DROP TABLE health_scope_aliases")
+            return None
         value, excluded = cursor.fetchone()
-        cursor.execute("DROP TABLE health_crew_roots, health_episode_roots")
+        execute("DROP TABLE health_crew_roots, health_episode_roots")
+        if scope is not None:
+            execute("DROP TABLE health_scope_aliases")
     return (value or []) if audit_ids else {'value': value, 'excluded': excluded}
 
 

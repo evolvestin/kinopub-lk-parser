@@ -99,11 +99,22 @@ def calculate_duplicate_photo_urls_metric_fast():
 
 
 def calculate_unused_persons_metric_fast():
-    return calculate_unused_persons_metric()
+    return unused_persons()
+
+
+from app.services.health_metric_aggregates import (
+    director_links, director_candidates, kp_person_ids, unused_persons,
+)
+
+FAST_PERSON_LINK_HEALTH_CHECKS = tuple(
+    (label, func, 'value') for (label, _, _), func in zip(
+        PERSON_LINK_HEALTH_CHECKS, (director_links, director_candidates, kp_person_ids)
+    )
+)
 
 
 FAST_HEALTH_DATA_CHECKS = (
-    *PERSON_LINK_HEALTH_CHECKS,
+    *FAST_PERSON_LINK_HEALTH_CHECKS,
     ('Возможные дубли сериалов', calculate_series_duplicate_candidates, 'value'),
     ('Повторяющиеся TMDB ID сериалов', calculate_shared_series_tmdb_ids, 'value'),
     ('Нет рейтинга KP', calculate_missing_kp_metric_fast, 'value'),

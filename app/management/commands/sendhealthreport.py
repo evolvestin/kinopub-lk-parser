@@ -43,7 +43,7 @@ from app.services.metrics import (
     metrics_statement_timeout,
 )
 from app.services.health_metric_fast import (
-    FAST_HEALTH_DATA_CHECKS,
+    FAST_HEALTH_DATA_CHECKS, FAST_PERSON_LINK_HEALTH_CHECKS,
     FastHealthMetricsUnavailable,
     prepare_fast_health_metrics,
 )
@@ -292,7 +292,7 @@ class Command(LoggableBaseCommand):
                 )
                 fast_metric_errors.append(str(e))
                 has_warnings = True
-                data_checks = PERSON_LINK_HEALTH_CHECKS
+                data_checks = FAST_PERSON_LINK_HEALTH_CHECKS
             except Exception as e:
                 logger.exception('Could not synchronize fast health metric aggregates.')
                 metrics_lines.append(
@@ -300,7 +300,7 @@ class Command(LoggableBaseCommand):
                 )
                 fast_metric_errors.append(str(e))
                 has_warnings = True
-                data_checks = PERSON_LINK_HEALTH_CHECKS
+                data_checks = FAST_PERSON_LINK_HEALTH_CHECKS
 
         try:
             with metrics_statement_timeout():
@@ -308,8 +308,8 @@ class Command(LoggableBaseCommand):
                     started_at = time.monotonic()
                     total = None
                     try:
-                        if mode == 'fast' and (label, func, sum_key) in PERSON_LINK_HEALTH_CHECKS:
-                            items = run_fast_person_link_check(func)
+                        if mode == 'fast' and (label, func, sum_key) in FAST_PERSON_LINK_HEALTH_CHECKS:
+                            items = func()
                         else:
                             items = func()
                         total = sum(item.get(sum_key, 0) for item in items)

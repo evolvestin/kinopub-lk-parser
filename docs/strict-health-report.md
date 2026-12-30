@@ -62,3 +62,17 @@ The fast JSON response also includes `errors_24h_count` and
 The public health response includes catalogue analytics consumed by AssetHub. Preserve these metrics and their meanings. The HTTP handler must read a completed report and must never execute catalogue scans. Refresh the report in a background task, expose its age, and monitor refresh failures and duration.
 
 The historical 20-minute TTL is a freshness setting, not an acceptable HTTP response or computation time. Investigate unexpectedly slow metrics using per-metric timings and PostgreSQL query plans. Avoid full catalogue scans where indexed or incrementally maintained data can provide equivalent results.
+
+### Health metric aggregates
+
+Fast health reads persisted counts for director links, same-name director
+candidates, duplicate KP person IDs and unused people. A background refresh
+rebuilds these counts when catalog changes have been recorded. Changes during a
+refresh remain queued for the next run. Strict reports still query source data.
+Director counts are stored per show. Unused-person counts are stored per
+canonical person, and duplicate KP IDs are stored as groups. Triggers enqueue
+affected keys; the background worker recomputes only those keys and publishes
+the totals. Changes arriving during refresh remain queued. Time-based review
+expiry is processed using a timestamp watermark. Initial bootstrap and catalog
+truncation require a full rebuild. Director review changes also invalidate the
+director summaries for a full rebuild.
